@@ -26,6 +26,9 @@
   "error.noagent": "Wähle zuerst einen Standard-Agenten: omarchy default agent%1",
   "error.missing": "%1 ist nicht installiert",
   "error.backend": "Der Sprachagent wurde unerwartet beendet",
+  "error.speech": "Antworten lassen sich nicht mehr vorlesen, vielleicht seit einem Systemupdate. Starte setup-speech.sh im Ordner des Plugins noch einmal.%1",
+  "error.silent": "Vom Agenten kam länger nichts. Vielleicht arbeitet er noch; sag „stopp“, um ihn zu beenden.%1",
+  "error.stuck": "Der Agent hat nicht reagiert und wurde beendet. Sprich, um das Gespräch fortzusetzen.%1",
   "mute": "stumm",
   "unmute": "mit ton",
   "error.dictation": "Das ließ sich nicht in Text umwandeln. %1",
@@ -48,5 +51,15 @@
   "nospeech": "Um antworten zu hören, starte setup-speech.sh im ordner des plugins.",
   "set.text": "antworten als text zeigen",
   "text.always": "immer",
-  "text.unspoken": "wenn nicht vorgelesen"
+  "text.unspoken": "wenn nicht vorgelesen",
+  "set.keys": "tastenkürzel",
+  "keys.recording": "tasten drücken, esc bricht ab",
+  "keys.none": "tasten wählen",
+  "keys.off": "entfernen",
+  "keys.byhand": "von hand in bindings.lua gesetzt",
+  "keys.error.taken": "Diese Tasten sind schon belegt: %1",
+  "keys.error.needsmod": "Nimm Super, Strg oder Alt dazu, sonst könntest du die Taste nicht mehr tippen.",
+  "keys.error.unusable": "Diese Taste geht nicht.",
+  "keys.error.byhand": "Ändere es in ~/.config/hypr/bindings.lua, dort ist es auf eigene Weise gesetzt.",
+  "keys.error.failed": "Die Tasten ließen sich nicht ändern. %1"
 }

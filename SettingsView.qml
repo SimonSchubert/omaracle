@@ -1,9 +1,11 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Chord.js" as Chord
 
 Column {
   id: root
@@ -23,7 +25,53 @@ Column {
     return [0, 1, 2, 3, 4].map(function(i) { return { value: from + i, label: Commons.I18n.formatNumber(i + 1) } })
   }
 
+  // The user's bindings.lua holds the shortcut, so it is read again each time.
+  property var keys: ""
+  property string problem: ""
+  function shortcuts(args) {
+    if (shortcut.running) return
+    shortcut.command = ["python3", "-B", voice.directory + "shortcuts.py"].concat(args)
+    shortcut.running = true
+  }
+  function record() {
+    problem = ""
+    recorder.first = ""
+    voice.recording = !voice.recording
+    if (voice.recording) recorder.forceActiveFocus()
+  }
+  onVisibleChanged: {
+    voice.recording = false
+    problem = ""
+    if (visible) shortcuts(["show"])
+  }
+
   spacing: Style.space(12)
+
+  Choices {
+    width: parent.width
+    label: root.strings.t("set.keys")
+    options: [{ value: "record", label: root.voice.recording ? root.strings.t("keys.recording")
+                : root.keys === null ? root.strings.t("keys.byhand") : root.keys || root.strings.t("keys.none") }]
+      .concat(root.keys && !root.voice.recording ? [{ value: "off", label: root.strings.t("keys.off") }] : [])
+    value: root.voice.recording ? "record" : ""
+    onPicked: function(value) {
+      if (root.keys === null) return
+      if (value === "record") root.record()
+      else { root.problem = ""; root.shortcuts(["off"]) }
+    }
+  }
+  Text {
+    width: parent.width
+    visible: root.problem !== ""
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+    maximumLineCount: 4
+    elide: Text.ElideRight
+    color: Commons.Color.warning
+    font.family: Style.font.family
+    font.pixelSize: Style.font.body
+    text: root.problem
+  }
 
   Choices {
     width: parent.width
@@ -73,7 +121,7 @@ Column {
     color: Commons.Color.muted
     font.family: Style.font.family
     font.pixelSize: Style.font.body
-    text: root.strings.t("nospeech")
+    text: root.strings.t(root.now.speechless === true ? "error.speech" : "nospeech").replace("%1", "")
   }
   Choices {
     width: parent.width
@@ -97,6 +145,58 @@ Column {
       onStreamFinished: {
         var path = text.replace(/\n$/, "")
         if (path !== "") root.set("folder", path)
+      }
+    }
+  }
+
+  Item {
+    id: recorder
+    width: 0
+    height: 0
+    property string first: ""
+
+    Keys.onPressed: function(event) {
+      if (!root.voice.recording) return
+      event.accepted = true
+      if (event.isAutoRepeat) return
+      var modifier = Chord.modifier(event.key, event.nativeScanCode)
+      if (modifier !== "") first = first === "" ? modifier : "more"
+      else if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) root.voice.recording = false
+      else finish(Chord.chord(event.key, event.modifiers, event.nativeScanCode, event.text))
+    }
+    Keys.onReleased: function(event) {
+      if (!root.voice.recording || event.isAutoRepeat) return
+      event.accepted = true
+      if (first !== "" && first === Chord.modifier(event.key, event.nativeScanCode)) finish(Chord.lone(first))
+      else first = ""
+    }
+
+    function finish(chord) {
+      root.voice.recording = false
+      if (chord.error) root.problem = root.strings.t("keys.error." + chord.error)
+      else root.shortcuts(["set", chord.keys])
+    }
+  }
+
+  // Keys that already do something have to arrive here instead of doing it.
+  ShortcutInhibitor {
+    window: root.QsWindow.window
+    enabled: root.voice.recording
+  }
+  Timer {
+    interval: 10000
+    running: root.voice.recording
+    onTriggered: root.voice.recording = false
+  }
+
+  Process {
+    id: shortcut
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var result
+        try { result = JSON.parse(text) } catch (error) { result = { error: "failed", detail: "" } }
+        if (result.keys !== undefined) root.keys = result.keys
+        if (result.error) root.problem = root.strings.t("keys.error." + result.error).replace("%1", function() { return String(result.detail || "") })
       }
     }
   }

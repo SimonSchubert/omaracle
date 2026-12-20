@@ -9,13 +9,14 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import shortcuts
 import speaker
 import voice
 
 
 def agent():
   it = voice.Claude.__new__(voice.Claude)
-  it.asked, it.sent = {}, []
+  it.asked, it.tools, it.sent, it.resume, it.session = {}, set(), [], None, None
   it._send = it.sent.append
   return it
 
@@ -28,6 +29,15 @@ class Verdict(unittest.TestCase):
       self.assertIs(voice.verdict(said), False, said)
     for said in ("No, put it in Downloads", "yesterday's notes", "jagged", "open the browser"):
       self.assertIsNone(voice.verdict(said), said)
+
+  def test_a_yes_with_anything_else_is_none(self):
+    for said in ("Okay, cancel.", "ok wait", "ok no", "Yes, but not the second file.", "sure but use the trash instead",
+                 "ja aber nicht alle", "yes what does it delete", "do it later", ""):
+      self.assertIsNone(voice.verdict(said), said)
+    for said in ("No, thank you.", "Don’t do it!", "please stop", "no no no", "hör auf"):
+      self.assertIs(voice.verdict(said), False, said)
+    for said in ("Yes please.", "okay danke", "please do"):
+      self.assertIs(voice.verdict(said), True, said)
 
 
 class Ears(unittest.TestCase):
@@ -47,7 +57,7 @@ class Ears(unittest.TestCase):
     self.assertTrue(ear.heard)
     self.assertLess(ear.quiet, 0.1)
     self.assertGreater(ear.level, 0.5)
-    self.feed(ear, -60, 1.4)
+    self.feed(ear, -60, voice.SILENCE_S + 0.1)
     self.assertGreaterEqual(ear.quiet, voice.SILENCE_S)
 
   def test_speaking_at_once(self):
@@ -89,13 +99,16 @@ class Conversation(unittest.TestCase):
   def setUp(self):
     folder = tempfile.TemporaryDirectory()
     self.addCleanup(folder.cleanup)
-    state = mock.patch.object(voice, "STATE", Path(folder.name) / "state/voice.json")
+    state = mock.patch.object(voice, "CONFIG", Path(folder.name) / "state/settings.json")
     state.start()
     self.addCleanup(state.stop)
+    session = mock.patch.object(voice, "SESSION", Path(folder.name) / "state/session.json")
+    session.start()
+    self.addCleanup(session.stop)
     self.voice = voice.Voice()
     self.out = []
     self.voice.emit = lambda event, **f: self.out.append((event, f))
-    self.voice.agent = mock.Mock(spec=voice.Claude)
+    self.voice.agent = mock.Mock(spec=voice.Claude, session=None, folder="/")
     self.voice.mouth = mock.Mock(spec=voice.Mouth, busy=False)
 
   def test_words_that_are_no_answer_refuse_and_are_passed_on(self):
@@ -187,6 +200,75 @@ class Conversation(unittest.TestCase):
       self.voice.on_command({"do": "press"})
     self.voice.mouth.hush.assert_called_once()
 
+  ID = "69e29f46-ef53-45b8-844c-59c6da64ad22"
+
+  def events(self, *events):
+    """Claude's own events, read by a real Claude without its process."""
+    it = agent()
+    it.resume, it.session, it.folder, it.stop, it.interrupt = None, None, "/work", mock.Mock(), mock.Mock()
+    self.voice.agent = it
+    for event in events:
+      self.voice.on_agent(it, event)
+    return it
+
+  TURN = {"type": "system", "subtype": "init", "session_id": ID}
+  TASK = {"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "a"}]}
+  DONE = {"type": "result", "subtype": "success"}
+
+  def test_a_turn_of_its_own_counts_as_work_and_can_be_stopped(self):
+    it = self.events(self.TURN, self.TASK, self.DONE)
+    self.assertEqual((self.voice.state, self.voice.running), ("idle", 1))
+    self.voice.on_agent(it, {**self.TASK, "tasks": []})
+    self.voice.on_agent(it, self.TURN)
+    self.assertEqual((self.voice.state, self.voice.running), ("working", 0))
+    self.voice.said("stop")
+    it.interrupt.assert_called_once()
+
+  def idle(self):
+    waits = [voice.queue.Empty(), ("quit",)]
+    self.voice.tell_settings = lambda: None
+    self.voice._commands = lambda: None
+    self.voice.used = voice.time.monotonic() - voice.IDLE_STOP_S - 1
+    with mock.patch.object(self.voice.events, "get", side_effect=waits):
+      self.voice.run()
+
+  def test_idle_waits_for_the_background(self):
+    self.events(self.TURN, self.TASK, self.DONE)
+    self.idle()
+    self.assertNotIn("forgotten", [event for event, _ in self.out])
+    self.events(self.TURN, {**self.TASK, "tasks": []}, self.DONE)
+    self.idle()
+    self.assertIn(("forgotten", {"idle": True}), self.out)
+    self.assertEqual(voice.Session.last("/work"), self.ID)
+
+  def test_dropping_the_orb_ends_the_background_but_not_the_conversation(self):
+    it = self.events(self.TURN, self.TASK, self.DONE)
+    self.voice.on_command({"do": "end"})
+    it.stop.assert_called_once()
+    self.assertEqual(voice.Session.last("/work"), self.ID)
+
+  def test_a_conversation_goes_on_until_a_new_one_or_too_late(self):
+    self.events(self.TURN, self.DONE)
+    self.assertIsNone(voice.Session.last("/other"))
+    with mock.patch.object(voice.time, "time", return_value=voice.time.time() + voice.RESUME_S + 1):
+      self.assertIsNone(voice.Session.last("/work"))
+    self.voice.on_command({"do": "new"})
+    self.assertIsNone(voice.Session.last("/work"))
+    for broken in ("{", "[]", "null", '{"id": "--x", "folder": "/work", "used": 0}'):
+      voice.SESSION.write_text(broken)
+      self.assertIsNone(voice.Session.last("/work"))
+
+  def test_a_lost_conversation_starts_a_new_one_with_the_same_words(self):
+    voice.Session.keep(self.ID, "/work")
+    it = self.events()
+    it.resume, self.voice.busy, self.voice.prompted = self.ID, True, "hello"
+    with mock.patch.object(voice, "Claude") as claude:
+      self.voice.on_agent(it, {"type": "result", "subtype": "error_during_execution", "is_error": True})
+    claude.assert_called_once_with(self.voice.events, "auto", "/work", None)
+    claude.return_value.prompt.assert_called_once_with("hello")
+    self.assertEqual(self.voice.state, "working")
+    self.assertNotIn("done", [event for event, _ in self.out])
+
   def put(self, key, value):
     self.voice.on_command({"do": "set", "key": key, "value": value, "sample": "Hi.", "lang": "en"})
 
@@ -200,11 +282,79 @@ class Conversation(unittest.TestCase):
     self.assertNotIn("nope", saved.values)
 
   def test_a_broken_settings_file_falls_back(self):
-    voice.STATE.parent.mkdir(parents=True)
+    voice.CONFIG.parent.mkdir(parents=True)
     for text in ("{", "[]", "null", '{"voice": 99, "muted": true}'):
-      voice.STATE.write_text(text)
+      voice.CONFIG.write_text(text)
       self.assertEqual(voice.Settings()["voice"], 0)
     self.assertTrue(voice.Settings()["muted"])
+
+  def test_what_another_version_saved_stays(self):
+    real = voice.CONFIG.parent / "dotfile"
+    real.parent.mkdir(parents=True)
+    real.write_text('{"voice": 3, "text": "newer", "newkey": "x"}')
+    voice.CONFIG.symlink_to(real)
+    self.voice.settings = voice.Settings()
+    self.assertEqual(self.voice.settings["text"], "always")
+    self.put("speed", 1.5)
+    self.assertTrue(voice.CONFIG.is_symlink())
+    self.assertEqual(json.loads(real.read_text()), {"voice": 3, "text": "newer", "newkey": "x", "speed": 1.5})
+
+  def errors(self):
+    return [f["what"] for event, f in self.out if event == "error"]
+
+  def later(self, seconds):
+    with mock.patch.object(voice.time, "monotonic", return_value=voice.time.monotonic() + seconds):
+      self.voice.watch()
+
+  def test_silence_is_said_once_and_ends_nothing(self):
+    it = self.events(self.TURN)
+    self.later(voice.SILENT_S - 1)
+    self.assertEqual(self.errors(), [])
+    self.later(voice.SILENT_S + 1)
+    self.later(voice.SILENT_S + 2)
+    self.assertEqual(self.errors(), ["silent"])
+    it.stop.assert_not_called()
+
+  def test_a_running_tool_may_take_longer(self):
+    it = self.events(self.TURN, {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {}}]}})
+    self.later(voice.SILENT_S + 1)
+    self.assertEqual(self.errors(), [])
+    self.voice.on_agent(it, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}})
+    self.later(voice.SILENT_S + 1)
+    self.assertEqual(self.errors(), ["silent"])
+
+  def test_a_question_waits_for_the_user(self):
+    self.events(self.TURN)
+    self.voice.asks = ["r"]
+    self.later(voice.SILENT_TOOL_S + 1)
+    self.assertEqual(self.errors(), [])
+
+  def test_an_agent_that_ignores_stop_is_ended_but_not_the_conversation(self):
+    it = self.events(self.TURN)
+    self.voice.said("stop")
+    self.later(voice.STOP_S + 1)
+    it.stop.assert_called_once()
+    self.assertEqual((self.errors(), self.voice.state), (["stuck"], "idle"))
+    self.assertEqual(voice.Session.last("/work"), self.ID)
+
+  def test_an_agent_that_stops_is_left_running(self):
+    it = self.events(self.TURN)
+    self.voice.said("stop")
+    self.voice.on_agent(it, self.DONE)
+    self.voice.on_agent(it, self.TURN)
+    self.later(voice.STOP_S + 1)
+    it.stop.assert_not_called()
+
+  def test_a_voice_that_fails_is_said_once_and_the_text_shows(self):
+    self.voice.aloud = True
+    self.voice.mouth.process = None
+    self.voice.on_mouth(None, {"gone": True, "failed": True})
+    self.reply({"event": "text", "text": "Hi."}, {"event": "done", "error": ""}, {"event": "done", "error": ""})
+    self.assertIn(("text", {"text": "Hi.", "aloud": False}), self.out)
+    self.assertEqual(self.errors(), ["speech"])
+    self.voice.on_command({"do": "settings"})
+    self.voice.mouth.start.assert_called_once()
+    self.assertTrue(self.voice.speaks())
 
   def test_picking_a_voice_plays_a_sample(self):
     self.put("voice", 3)
@@ -230,7 +380,7 @@ class Conversation(unittest.TestCase):
     self.voice.agent.permit.assert_called_once_with("manual")
 
   def test_a_new_folder_starts_a_new_agent_once_the_old_one_is_done(self):
-    old, new = self.voice.agent, str(voice.STATE.parent)
+    old, new = self.voice.agent, str(voice.CONFIG.parent)
     self.put("folder", new)
     old.folder = "/elsewhere"
     with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(voice, "Claude") as claude:
@@ -240,7 +390,7 @@ class Conversation(unittest.TestCase):
       self.voice.busy = False
       self.voice.said("hello")
       old.stop.assert_called_once()
-      claude.assert_called_once_with(self.voice.events, "auto", new)
+      claude.assert_called_once_with(self.voice.events, "auto", new, None)
 
   def test_dictation_that_cannot_be_used_says_why(self):
     for name, installed, what in (("", True, "nodictation"), ("voxtype", False, "missing"), ("other", True, "otherdictation")):
@@ -271,6 +421,98 @@ class Dictation(unittest.TestCase):
       self.heard(voice.voxtype, 1, "Loading\n", "INFO Using local\nError: Model not found\n  - a\n")
     with self.assertRaisesRegex(RuntimeError, "^hex: `x` isn't downloaded"):
       self.heard(voice.hex_, 1, "", "hex: `x` isn't downloaded\n")
+
+
+class Shortcuts(unittest.TestCase):
+  HOLD = ('o.bind_hold("SUPER + Super_R", "Omaracle", "omarchy-shell omaracle hold", '
+          'nil, "omarchy-shell omaracle release", { ignore_mods = true, non_consuming = true })\n')
+  PRESS = ('o.bind_hold("SUPER + ALT + A", "Omaracle", "omarchy-shell omaracle press", '
+           'nil, "omarchy-shell omaracle release")\n')
+
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.file = Path(folder.name) / "bindings.lua"
+    self.file.write_text("-- mine\n" + self.PRESS)
+    self.errors = ""
+    patches = mock.patch.multiple(shortcuts, BINDINGS=self.file, hyprctl=self.hyprctl)
+    patches.start()
+    self.addCleanup(patches.stop)
+
+  def hyprctl(self, *args):
+    if args == ("configerrors",):
+      return self.errors if "F9" in self.file.read_text() else ""
+    if args != ("-j", "binds"):
+      return ""
+    binds = [{"modmask": 64, "key": "K", "keycode": 0, "description": "Keybindings"},
+             {"modmask": 64, "key": "", "keycode": 10, "description": "Switch to workspace 1"},
+             {"modmask": 65, "key": "comma", "keycode": 0, "description": "Dismiss"}]
+    for line in self.file.read_text().splitlines():
+      found = shortcuts.LINE.match(line)
+      if found:
+        mask, key = shortcuts.split(found[3])
+        code = int(key[5:]) if key.startswith("code:") else 0
+        binds.append({"modmask": mask, "key": "" if code else key, "keycode": code, "description": shortcuts.NAME})
+        binds.append({**binds[-1], "release": True, "description": ""})
+    return json.dumps([{"submap": "", "release": False, **bind} for bind in binds])
+
+  def test_lines_are_added_as_the_readme_writes_them(self):
+    self.assertEqual(shortcuts.changed("", "SUPER + Super_R"), self.HOLD)
+    self.assertEqual(shortcuts.changed("", "SUPER + ALT + A"), self.PRESS)
+    readme = (Path(__file__).parent.parent / "README.md").read_text()
+    self.assertIn(self.HOLD, readme)
+    self.assertIn(self.PRESS, readme)
+
+  def test_only_the_keys_change(self):
+    text = "-- mine\n" + self.HOLD.replace("\"Omaracle\"", "\"Talk\"") + "o.bind('F1', 'x', 'y')\n"
+    self.assertEqual(shortcuts.changed(text, "CTRL + Control_R"), text.replace("SUPER + Super_R", "CTRL + Control_R"))
+    self.assertEqual(shortcuts.changed(text, ""), "-- mine\no.bind('F1', 'x', 'y')\n")
+
+  def test_one_shortcut_is_left(self):
+    for text in (self.HOLD + self.PRESS, self.PRESS + self.HOLD, self.HOLD, self.PRESS):
+      self.assertEqual(shortcuts.changed(text + "-- end\n", "SUPER + Super_R"), self.HOLD + "-- end\n")
+      self.assertEqual(shortcuts.changed(text + "-- end\n", "SUPER + ALT + A"), self.PRESS + "-- end\n")
+
+  def test_all_keys_written_by_hand_are_shown(self):
+    self.file.write_text(self.HOLD + self.PRESS)
+    self.assertEqual(shortcuts.show(), {"keys": "Right Super, Super + Alt + A"})
+
+  def test_lines_of_another_shape_are_left_alone(self):
+    with self.assertRaises(shortcuts.Refused):
+      shortcuts.changed('o.bind("F9", "x", "omarchy-shell omaracle press")\n', "F10")
+    self.assertIn("F10", shortcuts.changed("-- " + self.PRESS, "F10"))
+
+  def test_keys_in_use_are_refused_by_name(self):
+    before = self.file.read_text()
+    for keys, what in (("SUPER + K", "Keybindings"), ("SUPER + code:10", "Switch to workspace 1"),
+                       ("SUPER + SHIFT + code:59", "Dismiss")):
+      with self.assertRaises(shortcuts.Refused) as refused:
+        shortcuts.change(keys)
+      self.assertEqual(refused.exception.detail, what)
+    self.assertEqual(self.file.read_text(), before)
+
+  def test_nothing_but_keys_gets_into_the_file(self):
+    for keys in ('F9", os.exit())--', "SUPER + ", "F9\n"):
+      with self.assertRaises(shortcuts.Refused):
+        shortcuts.change(keys)
+
+  def test_a_link_stays_a_link(self):
+    real = self.file.rename(self.file.with_name("dotfile"))
+    self.file.symlink_to(real)
+    shortcuts.change("SUPER + F8")
+    self.assertTrue(self.file.is_symlink())
+    self.assertIn("SUPER + F8", real.read_text())
+
+  def test_an_error_brings_the_old_keys_back(self):
+    before, self.errors = self.file.read_text(), "bindings.lua:2: bad"
+    with self.assertRaises(shortcuts.Refused):
+      shortcuts.change("F9")
+    self.assertEqual(self.file.read_text(), before)
+
+  def test_labels(self):
+    for keys, shown in (("SUPER + Super_R", "Right Super"), ("CTRL + Control_L", "Left Ctrl"), ("ALT + SUPER + a", "Super + Alt + A"),
+                        ("SUPER + code:19", "Super + 0"), ("F9", "F9")):
+      self.assertEqual(shortcuts.label(keys), shown)
 
 
 class Speech(unittest.TestCase):

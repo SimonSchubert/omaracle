@@ -25,7 +25,7 @@ OverlayWindow {
 
   shown: voice.opened
   // The agent and the user work in the windows below.
-  shownKeyboardFocus: WlrKeyboardFocus.None
+  shownKeyboardFocus: voice.recording ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
   WlrLayershell.namespace: "omaracle"
   mask: Region {
     item: root.dragging ? everything : orb

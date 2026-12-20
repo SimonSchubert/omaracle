@@ -26,6 +26,9 @@
   "error.noagent": "Choose a default agent first: omarchy default agent%1",
   "error.missing": "%1 isn't installed",
   "error.backend": "The voice agent stopped unexpectedly",
+  "error.speech": "Replies can't be read aloud anymore, maybe since a system update. Run setup-speech.sh from the plugin's folder again.%1",
+  "error.silent": "Nothing from the agent for a while. It may still be working; say \"stop\" to end it.%1",
+  "error.stuck": "The agent didn't react, so it was ended. Talk to go on with the conversation.%1",
   "mute": "mute",
   "unmute": "unmute",
   "error.dictation": "That couldn't be turned into text. %1",
@@ -48,5 +51,15 @@
   "nospeech": "To hear replies, run setup-speech.sh from the plugin's folder.",
   "set.text": "show replies as text",
   "text.always": "always",
-  "text.unspoken": "when not read aloud"
+  "text.unspoken": "when not read aloud",
+  "set.keys": "shortcut",
+  "keys.recording": "press the keys, esc cancels",
+  "keys.none": "choose keys",
+  "keys.off": "remove",
+  "keys.byhand": "set by hand in bindings.lua",
+  "keys.error.taken": "Those keys are already in use: %1",
+  "keys.error.needsmod": "Add Super, Ctrl or Alt, or you couldn't type that key anymore.",
+  "keys.error.unusable": "That key can't be used.",
+  "keys.error.byhand": "Change it in ~/.config/hypr/bindings.lua, where it's set in a way of its own.",
+  "keys.error.failed": "The keys couldn't be changed. %1"
 }

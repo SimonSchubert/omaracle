@@ -29,6 +29,7 @@ Item {
   property bool muted: false
   property var settings: ({})
   property bool setting: false
+  property bool recording: false
   property var waiting: []
 
   readonly property var ask: asks.length > 0 ? asks[0] : null
@@ -144,10 +145,9 @@ Item {
     case "terminal": notice = strings.t("terminal").arg(String(e.agent)); break
     case "forgotten":
       asks = []
-      you = ""
-      reply = ""
       step = ""
       if (e.idle === true) opened = false
+      else { you = ""; reply = "" }
       break
     case "error":
       notice = strings.t("error." + String(e.what)).arg(String(e.detail))
@@ -196,7 +196,7 @@ Item {
     id: palette
     path: Commons.Color.currentThemePath + "/colors.toml"
     onLoaded: {
-      var found = /^\s*green\s*=\s*"(#[0-9a-fA-F]{6})"/m.exec(text())
+      var found = /^\s*green\s*=\s*["']?(#[0-9a-fA-F]{6})\b/m.exec(text())
       root.listenColor = found ? found[1] : Commons.Color.accent
     }
   }

@@ -20,7 +20,7 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "󰗋"
+    text: "󱡓"
     foreground: root.phase === "listening" ? Voice.listenColor
       : root.phase !== "idle" ? Commons.Color.accent
       : root.bar ? root.bar.barForeground : Commons.Color.foreground

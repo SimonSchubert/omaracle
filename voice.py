@@ -17,18 +17,25 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import wave
 from pathlib import Path
 
 RATE = 16000
 CHUNK = 512
 HOLD_S = 0.4
-SILENCE_S = 1.3
+SILENCE_S = 1.8
 NO_SPEECH_S = 8
 LONGEST_S = 300
 IDLE_STOP_S = 600
+RESUME_S = 12 * 3600
+# How long Claude may say nothing: while it thinks, while a tool runs (a command of its own gets up to 10 minutes), after a stop.
+SILENT_S = 180
+SILENT_TOOL_S = 900
+STOP_S = 15
 SPEECH = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "omaracle"
-STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "omaracle.json"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "omaracle/settings.json"
+SESSION = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "omaracle-session.json"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 
 PROMPT = (
@@ -41,24 +48,37 @@ PROMPT = (
   "you're going to do, then work without talking about each step, and at the end say the outcome in a sentence or "
   "two. Names are what speech-to-text gets wrong most: take what they most likely meant and go ahead, and ask only "
   "when it could be quite different things. Act on the running desktop: the `omarchy` command (`omarchy commands`) "
-  "and `hyprctl` control it. Start a program so that it outlives you, with `uwsm-app -- <program>`. When the user "
+  "and `hyprctl` control it. Start a program so that it outlives you, with `uwsm-app -- <program>`. Run what takes "
+  "longer than a minute in the background, say that it's running, and say the outcome when it's done. For reminders use "
+  "`omarchy reminder`. For administrator rights use `pkexec`, which asks the user for the password in a window; `sudo` "
+  "can't ask here. You run inside the Omarchy shell, so restarting it ends you: when that's needed, do everything else "
+  "first, then run `systemd-run --user --on-active=15 omarchy-restart-shell` and say that it restarts in a moment. "
+  "Links, code, addresses and long lists can't be read aloud: open them when the user wants to see them, otherwise copy "
+  "them with `wl-copy`, and say which you did. When the user "
   "turns down something you asked to do, don't do it another way: say what you'd do instead or ask."
 )
 
-EDGE = r"[\s.,!?;:…]*"
-YES = re.compile(
-  rf"^{EDGE}(?:yes|yeah|yep|sure|ok|okay|allow|approve|go ahead|do it|fine|alright|please do|"
-  r"ja|klar|mach das|mach es|erlauben|si|sí|vale|claro|oui|d'accord|sim|pode|certo|va bene)(?!\w)", re.I)
-NO = re.compile(
-  rf"^{EDGE}(?:no|nope|deny|don't|do not|stop|stop it|cancel|never mind|nevermind|"
-  rf"nein|stopp|abbrechen|lass es|non|não|annulla|annule|para|cancela){EDGE}$", re.I)
+def _only(phrases, fillers):
+  """Matches when there is nothing else in it: "yes, but not that one" is no yes."""
+  return re.compile(rf"(?:(?:{fillers}) )*(?:(?:{phrases})(?: (?:{fillers}))*(?: |$))+", re.I)
+
+
+FILLERS = "please|thanks|thank you|bitte|danke|dank dir|por favor|gracias|merci|s'il te plaît|s'il vous plaît|grazie|obrigado|obrigada"
+YES = _only(
+  "yes|yeah|yep|yup|sure|ok|okay|allow(?: it)?|approved?|go ahead|go for it|do it|do that|please do|fine|alright|all right|absolutely|of course|"
+  "sounds good|that's fine|ja|jep|klar|na klar|genau|gerne?|passt|mach das|mach es|mach|mach mal|erlauben|in ordnung|"
+  "si|sí|vale|claro|oui|d'accord|sim|pode|certo|va bene", FILLERS)
+NO = _only(
+  "no|nope|nah|deny|don't|do not|don't do (?:it|that)|do not do (?:it|that)|stop|stop (?:it|that)|cancel|cancel (?:it|that)|never mind|nevermind|"
+  "nein|nee|nicht|stopp|hör auf|abbrechen|abbruch|lass (?:es|das)|lieber nicht|non|não|annulla|annule|para|cancela", FILLERS)
 
 
 def verdict(said):
-  """True for a yes, False for a plain no, None for anything else."""
-  if NO.match(said):
+  """True for a plain yes, False for a plain no, None for anything else."""
+  words = " ".join(re.sub(r"[^\w']+", " ", said.replace("’", "'")).split())
+  if NO.fullmatch(words):
     return False
-  return True if YES.match(said) else None
+  return True if YES.fullmatch(words) else None
 
 
 def loudness(chunk):
@@ -113,8 +133,7 @@ class Mouth:
   def _read(self, process):
     for line in process.stdout:
       self.events.put(("mouth", process, json.loads(line)))
-    process.wait()
-    self.events.put(("mouth", process, {"gone": True}))
+    self.events.put(("mouth", process, {"gone": True, "failed": process.wait() > 0}))
 
   def _send(self, message):
     try:
@@ -265,11 +284,14 @@ def step_of(name, tool):
 class Claude:
   """Claude Code over stream-json both ways, as in Omalauncher's ClaudeLink."""
 
-  def __init__(self, events, permissions, folder):
+  def __init__(self, events, permissions, folder, resume=None):
     self.events = events
     self.folder = folder
+    self.resume = resume
+    self.session = None
     self.asked = {}
-    self.process = subprocess.Popen(self.command(permissions), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    self.tools = set()
+    self.process = subprocess.Popen(self.command(permissions, resume), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, cwd=folder, start_new_session=True)
     self.errors = []
     threading.Thread(target=self._read, daemon=True).start()
@@ -277,11 +299,12 @@ class Claude:
     self._send({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})
 
   @staticmethod
-  def command(permissions):
+  def command(permissions, resume=None):
     # `omarchy agent` starts Claude in auto mode too; what auto mode won't decide comes back as a question.
     return ["omarchy-agent-account-exec", "claude", "-p", "--input-format", "stream-json", "--output-format",
             "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", permissions,
-            "--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode", "--append-system-prompt", PROMPT]
+            "--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode,CronCreate,ScheduleWakeup",
+            "--append-system-prompt", PROMPT] + (["--resume", resume] if resume else [])
 
   def _read(self):
     for line in self.process.stdout:
@@ -337,7 +360,13 @@ class Claude:
   def read(self, event):
     """The overlay's events for one of Claude's."""
     kind, sub = event.get("type"), event.get("parent_tool_use_id") is not None
-    if kind == "stream_event" and not sub:
+    if kind == "system":
+      if event.get("subtype") == "init":
+        self.session = str(event.get("session_id") or "")
+        return [{"event": "turn"}]
+      if event.get("subtype") == "background_tasks_changed":
+        return [{"event": "tasks", "running": len(event.get("tasks") or [])}]
+    elif kind == "stream_event" and not sub:
       inner = event.get("event") or {}
       if inner.get("type") == "content_block_delta" and (inner.get("delta") or {}).get("type") == "text_delta":
         return [{"event": "text", "text": inner["delta"].get("text", "")}]
@@ -349,8 +378,17 @@ class Claude:
         if isinstance(block, dict) and block.get("type") == "tool_use":
           verb, what = step_of(str(block.get("name")), block.get("input") or {})
           out.append({"event": "step", "verb": verb, "what": what})
+          self.tools.add(block.get("id"))
       return out
+    elif kind == "user":
+      content = (event.get("message") or {}).get("content")
+      for block in content if isinstance(content, list) else ():
+        if isinstance(block, dict) and block.get("type") == "tool_result":
+          self.tools.discard(block.get("tool_use_id"))
     elif kind == "result":
+      self.tools.clear()
+      if self.resume and not self.session:
+        return [{"event": "lost"}]
       failed = event.get("is_error") and event.get("subtype") != "error_during_execution"
       return [{"event": "done", "error": str(event.get("result") or event.get("subtype"))[:400] if failed else ""}]
     elif kind == "control_cancel_request":
@@ -385,13 +423,17 @@ class Settings:
     work = Path.home() / "Work"
     self.values = {"aloud": "spoken", "text": "always", "voice": 0, "speed": 1, "permissions": "auto", "muted": False,
                    "folder": str(work if work.is_dir() else Path.home())}
-    try:
-      saved = json.loads(STATE.read_text())
-    except (OSError, ValueError):
-      saved = {}
-    for key, value in saved.items() if isinstance(saved, dict) else ():
+    for key, value in self.saved().items():
       if key in self.ALLOWED and self.ALLOWED[key](value):
         self.values[key] = value
+
+  @staticmethod
+  def saved():
+    try:
+      saved = json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+      return {}
+    return saved if isinstance(saved, dict) else {}
 
   def __getitem__(self, key):
     return self.values[key]
@@ -400,14 +442,39 @@ class Settings:
     if not all(key in self.ALLOWED and self.ALLOWED[key](value) for key, value in changes.items()):
       return False
     self.values.update(changes)
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    new = STATE.with_suffix(".new")
-    new.write_text(json.dumps(self.values, ensure_ascii=False))
-    new.replace(STATE)
+    # What another version saved stays, and the file may be a link into the user's dotfiles.
+    path = CONFIG.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps({**self.saved(), **changes}, ensure_ascii=False, indent=2) + "\n")
+    new.replace(path)
     return True
 
   def folder(self):
     return self["folder"] if os.path.isdir(self["folder"]) else str(Path.home())
+
+
+class Session:
+  """The last conversation, to go on with after a break or a restart of the shell."""
+
+  @staticmethod
+  def last(folder):
+    try:
+      saved = json.loads(SESSION.read_text())
+      if saved["folder"] == folder and 0 <= time.time() - saved["used"] < RESUME_S:
+        return str(uuid.UUID(saved["id"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+      pass
+    return None
+
+  @staticmethod
+  def keep(session, folder):
+    SESSION.parent.mkdir(parents=True, exist_ok=True)
+    SESSION.write_text(json.dumps({"id": session, "folder": folder, "used": time.time()}))
+
+  @staticmethod
+  def drop():
+    SESSION.unlink(missing_ok=True)
 
 
 def default_dictation():
@@ -423,19 +490,25 @@ class Voice:
     self.events = queue.Queue()
     self.agent = None
     self.busy = False
+    self.running = 0
+    self.prompted = ""
     self.asks = []
     self.state = "idle"
     self.recorder = None
     self.take = 0
     self.settings = Settings()
     self.mouth = Mouth(self.events, self.settings)
+    self.speechless = False
+    self.told_speechless = False
     self.aloud = False
     self.lang = (os.environ.get("LANG") or "en")[:2]
     self.dictation = ""
     self.held = False
     self.modifier = False
     self.pressed = 0.0
-    self.used = time.monotonic()
+    self.used = self.heard = time.monotonic()
+    self.told_silent = False
+    self.stopping = None
 
   def emit(self, event, **fields):
     print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
@@ -452,10 +525,11 @@ class Voice:
     self.tell_settings()
     threading.Thread(target=self._commands, daemon=True).start()
     while True:
+      self.watch()
       try:
-        kind, *rest = self.events.get(timeout=30)
+        kind, *rest = self.events.get(timeout=5 if self.busy else 30)
       except queue.Empty:
-        if self.agent and not self.busy and self.state == "idle" and time.monotonic() - self.used > IDLE_STOP_S:
+        if self.agent and not self.busy and not self.running and self.state == "idle" and time.monotonic() - self.used > IDLE_STOP_S:
           self.forget(idle=True)
         continue
       self.used = time.monotonic()
@@ -467,11 +541,28 @@ class Voice:
     if self.agent:
       self.agent.stop()
 
+  def watch(self):
+    """Says so when Claude has gone quiet, and ends it only when it ignores a stop too."""
+    if not self.busy or not self.agent or self.asks:
+      return
+    now = time.monotonic()
+    if self.stopping is not None and now - self.stopping > STOP_S:
+      self.leave()
+      self.emit("error", what="stuck", detail="")
+      if self.state not in ("listening", "transcribing"):
+        self.settle()
+    elif not self.told_silent and now - self.heard > (SILENT_TOOL_S if self.agent.tools else SILENT_S):
+      self.told_silent = True
+      self.emit("error", what="silent", detail="")
+
+  def stirred(self):
+    self.heard, self.told_silent = time.monotonic(), False
+
   def tell_settings(self):
-    self.emit("settings", installed=self.mouth.installed(), **self.settings.values)
+    self.emit("settings", installed=self.mouth.installed() and not self.speechless, speechless=self.speechless, **self.settings.values)
 
   def speaks(self):
-    return self.mouth.installed() and not self.settings["muted"] and (self.aloud or self.settings["aloud"] == "always")
+    return self.mouth.installed() and not self.speechless and not self.settings["muted"] and (self.aloud or self.settings["aloud"] == "always")
 
   def say(self, text, lang):
     self.mouth.say(text, lang)
@@ -501,6 +592,9 @@ class Voice:
       self.emit("quiet")
 
   def on_mouth(self, process, event):
+    if event.get("failed") and not self.speechless:
+      self.speechless = True
+      self.tell_settings()
     if process is not self.mouth.process:
       return
     if event.get("word") and self.mouth.busy:
@@ -556,6 +650,8 @@ class Voice:
       self.take += 1
       if self.busy:
         self.interrupt()
+      if self.running:
+        self.leave()
       self.hush()
       self.settle()
     elif do == "hush":
@@ -566,6 +662,10 @@ class Voice:
         self.hush()
       self.tell_settings()
     elif do == "settings":
+      if self.speechless:
+        # It may have been installed again since. If not, it fails at once.
+        self.speechless = False
+        self.mouth.start()
       self.tell_settings()
     elif do == "set":
       self.change(str(command.get("key")), command.get("value"), str(command.get("sample") or ""), str(command.get("lang") or self.lang)[:2])
@@ -584,10 +684,16 @@ class Voice:
       self.forget()
       self.settle()
 
-  def forget(self, idle=False):
+  def leave(self):
+    """Ends the agent and what it runs, but not the conversation."""
     if self.agent:
       self.agent.stop()
-    self.agent, self.busy, self.asks = None, False, []
+    self.agent, self.busy, self.running, self.asks, self.stopping = None, False, 0, [], None
+
+  def forget(self, idle=False):
+    self.leave()
+    if not idle:
+      Session.drop()
     self.hush()
     self.emit("forgotten", idle=idle)
 
@@ -602,6 +708,7 @@ class Voice:
       self.emit("error", what=what, detail=self.dictation)
       self.settle()
       return
+    self.speechless = False
     if not self.settings["muted"]:
       self.mouth.start()
     command = ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "--raw"]
@@ -721,18 +828,21 @@ class Voice:
       return
     folder = self.settings.folder()
     if self.agent and not self.busy and self.agent.folder != folder:
-      self.agent.stop()
-      self.agent = None
-    if self.agent is None:
-      try:
-        self.agent = Claude(self.events, self.settings["permissions"], folder)
-      except OSError as e:
-        self.emit("error", what="agent", detail=str(e))
-        self.settle()
-        return
-    self.busy = True
-    self.agent.prompt(text)
+      self.leave()
+    self.prompted = text
+    if self.agent or self.start(folder, Session.last(folder)):
+      self.busy = True
+      self.stirred()
+      self.agent.prompt(text)
     self.settle()
+
+  def start(self, folder, resume=None):
+    try:
+      self.agent = Claude(self.events, self.settings["permissions"], folder, resume)
+      return True
+    except OSError as e:
+      self.emit("error", what="agent", detail=str(e))
+      return False
 
   def hand_over(self, agent, text):
     if not agent:
@@ -748,12 +858,15 @@ class Voice:
     for ask in list(self.asks):
       self.answer(ask, False)
     if self.agent:
+      if self.busy and self.stopping is None:
+        self.stopping = time.monotonic()
       self.agent.interrupt()
 
   def answer(self, ask, allow, instead=None):
     if ask not in self.asks:
       return
     self.asks.remove(ask)
+    self.stirred()
     self.agent.answer(ask, allow, instead)
     self.emit("unask", id=ask)
     self.settle()
@@ -761,7 +874,26 @@ class Voice:
   def on_agent(self, agent, event):
     if agent is not self.agent:
       return
+    self.stirred()
     for out in agent.read(event):
+      if out["event"] == "lost":
+        self.leave()
+        Session.drop()
+        if self.start(agent.folder):
+          self.busy = True
+          self.agent.prompt(self.prompted)
+        self.settle()
+        return
+      if out["event"] == "tasks":
+        self.running = out["running"]
+        continue
+      if out["event"] == "turn":
+        # Also one that Claude starts by itself, when something in the background is done.
+        self.busy = True
+        Session.keep(agent.session, agent.folder)
+        if self.state not in ("listening", "transcribing"):
+          self.settle()
+        continue
       if out["event"] == "ask":
         self.asks.append(out["id"])
       elif out["event"] == "unask" and out["id"] in self.asks:
@@ -769,6 +901,9 @@ class Voice:
       elif out["event"] == "done":
         self.busy = False
         self.asks = []
+        self.stopping = None
+        if agent.session:
+          Session.keep(agent.session, agent.folder)
       if self.speaks() and self.state not in ("listening", "transcribing"):
         if out["event"] == "text":
           self.mouth.feed(out["text"], self.lang)
@@ -778,7 +913,11 @@ class Voice:
           self.emit("speaking")
       if out["event"] == "text":
         out["aloud"] = self.speaks()
-      self.emit(out.pop("event"), **out)
+      event = out.pop("event")
+      self.emit(event, **out)
+      if event == "done" and self.speechless and not self.told_speechless:
+        self.told_speechless = True
+        self.emit("error", what="speech", detail="")
       if self.state not in ("listening", "transcribing"):
         self.settle()
 
@@ -787,7 +926,7 @@ class Voice:
       return
     detail = " ".join(agent.errors)[-400:]
     was_busy = self.busy
-    self.agent, self.busy, self.asks = None, False, []
+    self.agent, self.busy, self.running, self.asks, self.stopping = None, False, 0, [], None
     if was_busy:
       self.emit("error", what="agent", detail=detail)
     if self.state not in ("listening", "transcribing"):
