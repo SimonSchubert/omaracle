@@ -138,7 +138,7 @@ OverlayWindow {
 
   BorderSurface {
     id: card
-    width: Style.space(320)
+    width: Style.space(root.setting ? 476 : 320)
     height: column.implicitHeight + contentTopInset + contentBottomInset
     x: orb.x > root.width / 2 ? orb.x - width - Style.space(4) : orb.x + orb.width + Style.space(4)
     y: Place.within(orb.y + (orb.height - height) / 2, root.room.top + Style.gapsOut, root.height - height - Style.gapsOut)

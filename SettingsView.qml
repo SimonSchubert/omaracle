@@ -21,9 +21,8 @@ Column {
     var base = Quickshell.env("HOME")
     return path === base ? "~" : path.indexOf(base + "/") === 0 ? "~" + path.slice(base.length) : path
   }
-  function voices(from) {
-    return [0, 1, 2, 3, 4].map(function(i) { return { value: from + i, label: Commons.I18n.formatNumber(i + 1) } })
-  }
+  // Voices 0 to 4 are female, 5 to 9 male.
+  readonly property int male: now.voice >= 5 ? 5 : 0
 
   // The user's bindings.lua holds the shortcut, so it is read again each time.
   property var keys: ""
@@ -45,7 +44,7 @@ Column {
     if (visible) shortcuts(["show"])
   }
 
-  spacing: Style.space(12)
+  spacing: Style.space(8)
 
   Choices {
     width: parent.width
@@ -92,18 +91,14 @@ Column {
   Choices {
     width: parent.width
     visible: root.voice.canSpeak
-    label: root.strings.t("set.female")
-    options: root.voices(0)
-    value: String(root.now.voice)
-    onPicked: function(value) { root.set("voice", Number(value)) }
-  }
-  Choices {
-    width: parent.width
-    visible: root.voice.canSpeak
-    label: root.strings.t("set.male")
-    options: root.voices(5)
-    value: String(root.now.voice)
-    onPicked: function(value) { root.set("voice", Number(value)) }
+    label: root.strings.t("set.voice")
+    options: ["female", "male"].map(function(v) { return { value: v, label: root.strings.t("voice." + v) } })
+      .concat([0, 1, 2, 3, 4].map(function(i) { return { value: i, label: Commons.I18n.formatNumber(i + 1) } }))
+    values: [root.male ? "male" : "female", String(root.now.voice - root.male)]
+    onPicked: function(value) {
+      if (value === "female" || value === "male") root.set("voice", root.now.voice - root.male + (value === "male" ? 5 : 0))
+      else root.set("voice", root.male + Number(value))
+    }
   }
   Choices {
     width: parent.width
