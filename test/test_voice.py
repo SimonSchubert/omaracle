@@ -500,6 +500,31 @@ class Conversation(unittest.TestCase):
     self.assertIsNotNone(recorder.poll())
     self.assertEqual(self.voice.events.get_nowait(), ("recorded", 7, None, False))
 
+  def test_a_recorder_that_ignores_sigterm_is_killed_after_lock_or_cancel(self):
+    stubborn = [sys.executable, "-c", "import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)"]
+    for command in ({"do": "lock", "locked": True}, {"do": "cancel"}):
+      self.voice.locked = False
+      recorder = subprocess.Popen(stubborn, stdout=subprocess.PIPE)
+      recorder.stdout.readline()
+      self.voice.state, self.voice.recorder = "listening", recorder
+      threading.Thread(target=self.voice._record, args=(recorder, self.voice.take), daemon=True).start()
+      begun = time.monotonic()
+      self.voice.on_command(command)
+      self.assertIn(recorder, self.voice.ending)
+      self.assertEqual(recorder.wait(5), -signal.SIGKILL)
+      self.assertLess(time.monotonic() - begun, 4)
+      while self.voice.ending and time.monotonic() - begun < 5:
+        time.sleep(0.01)
+      self.assertEqual(self.voice.ending, set())
+
+  def test_a_recording_that_could_not_be_written_leaves_no_file(self):
+    self.voice.dictation = "voxtype"
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(voice, "RUNTIME", Path(folder)), \
+        mock.patch.object(voice.wave, "open", side_effect=OSError("disk full")):
+      self.voice.on_recorded(self.voice.take, b"\0" * 100, True)
+      self.assertEqual(list(Path(folder).iterdir()), [])
+    self.assertEqual((self.out[-1], self.voice.state, self.voice.dictating), (("error", {"what": "dictation", "detail": "disk full"}), "idle", None))
+
   def test_superwhisper_cancels_only_its_own_transcription(self):
     stop = threading.Event()
     stop.set()

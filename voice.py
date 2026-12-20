@@ -435,6 +435,8 @@ class Voice:
     self.dictating = None
     self.state = "idle"
     self.recorder = None
+    # Recorders told to stop and not yet reaped: they still have the microphone.
+    self.ending = set()
     self.take = 0
     self.settings = Settings()
     self.mouth = Mouth(self.events, self.settings)
@@ -467,6 +469,8 @@ class Voice:
     finally:
       self.drop_recording()
       self.drop_transcription()
+      for recorder in list(self.ending):
+        end_process(recorder)
       self.mouth.close()
       if self.agent:
         self.agent.finish()
@@ -723,14 +727,24 @@ class Voice:
     if take == self.take and self.state == "listening":
       self.emit("level", level=round(level, 3))
 
+  def end_recorder(self, recorder):
+    """Ends it in the background, killed if SIGTERM doesn't do it within 2 s, and keeps it until it is reaped."""
+    self.ending.add(recorder)
+    def end():
+      try:
+        end_process(recorder)
+      finally:
+        self.ending.discard(recorder)
+    threading.Thread(target=end, daemon=True).start()
+
   def finish(self):
     if self.recorder:
-      self.recorder.terminate()
+      self.end_recorder(self.recorder)
 
   def drop_recording(self):
     if self.recorder:
       self.take += 1
-      self.recorder.terminate()
+      self.end_recorder(self.recorder)
       self.recorder = None
 
   def drop_transcription(self):
@@ -753,6 +767,7 @@ class Voice:
       self.emit("unheard")
       self.settle()
     else:
+      path = None
       try:
         handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".wav", dir=RUNTIME)
         with os.fdopen(handle, "wb") as file, wave.open(file, "wb") as out:
@@ -760,7 +775,9 @@ class Voice:
           out.setsampwidth(2)
           out.setframerate(RATE)
           out.writeframes(sound)
-      except OSError as e:
+      except (OSError, wave.Error) as e:
+        if path:
+          Path(path).unlink(missing_ok=True)
         self.emit("error", what="dictation", detail=str(e))
         self.settle()
         return
