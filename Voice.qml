@@ -1,0 +1,227 @@
+pragma Singleton
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+
+Item {
+  id: root
+
+  readonly property string directory: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, ""))
+
+  property bool opened: false
+  property bool reading: false
+  property bool hovered: false
+  property color listenColor: Commons.Color.accent
+  signal word()
+  property string phase: "idle"
+  property real level: 0
+  property string you: ""
+  property string reply: ""
+  property string step: ""
+  property string notice: ""
+  property var asks: []
+  property bool streaming: false
+  property bool holding: false
+  property bool speaking: false
+  property bool canSpeak: false
+  property bool muted: false
+  property var settings: ({})
+  property bool setting: false
+  property var waiting: []
+
+  readonly property var ask: asks.length > 0 ? asks[0] : null
+  readonly property string orbMode: (phase === "working" || phase === "idle") && (streaming || speaking) ? "speaking" : phase === "transcribing" ? "working" : phase
+
+  function open() { opened = true }
+  function end() {
+    tell({ do: "end" })
+    opened = false
+  }
+  function close() {
+    if (phase === "listening") tell({ do: "cancel" })
+    if (speaking) tell({ do: "hush" })
+    opened = false
+  }
+  onOpenedChanged: if (!opened) { reading = false; setting = false }
+  onNoticeChanged: if (notice !== "") reading = true
+
+  function showSettings() {
+    tell({ do: "settings" })
+    open()
+    setting = true
+  }
+
+  function talk() { press(); release() }
+  function toggle() { opened ? close() : talk() }
+
+  function tell(command) {
+    if (backend.ready) {
+      backend.write(JSON.stringify(command) + "\n")
+      return
+    }
+    waiting = waiting.concat([command])
+    backend.running = true
+  }
+
+  function press() {
+    notice = ""
+    open()
+    tell({ do: "press" })
+  }
+  function hold() {
+    notice = ""
+    holding = true
+    tell({ do: "press", modifier: true })
+    if (!opened) heldLong.restart()
+  }
+  function release() {
+    holding = false
+    heldLong.stop()
+    tell({ do: "release" })
+  }
+  function say(text) {
+    open()
+    tell({ do: "say", text: text })
+  }
+
+  function stepText(verb, what) {
+    var known = ["run", "read", "write", "edit", "search", "web", "subtask"]
+    return strings.t("step." + (known.indexOf(verb) >= 0 ? verb : "tool")).arg(what)
+  }
+
+  function take(line) {
+    var e
+    try { e = JSON.parse(line) } catch (error) { return }
+    switch (e.event) {
+    case "state":
+      phase = String(e.state)
+      if (phase === "listening" && !holding) open()
+      if (phase !== "listening") level = 0
+      break
+    case "level": level = Number(e.level) || 0; break
+    case "you":
+      reading = false
+      you = String(e.text)
+      reply = ""
+      step = ""
+      notice = ""
+      break
+    case "paragraph": if (reply !== "") reply += "\n\n"; break
+    case "text":
+      reply += String(e.text)
+      if (settings.text !== "unspoken" || e.aloud !== true) reading = true
+      streaming = true
+      quiet.restart()
+      if (!speaking) word()
+      break
+    case "step":
+      step = stepText(String(e.verb), String(e.what))
+      streaming = false
+      break
+    case "ask":
+      asks = asks.concat([e])
+      tell({ do: "speak", text: strings.t("ask").arg(stepText(String(e.verb), String(e.what))), lang: Commons.I18n.language })
+      open()
+      break
+    case "unask": asks = asks.filter(function(a) { return a.id !== e.id }); break
+    case "done":
+      asks = []
+      step = ""
+      if (e.error) notice = strings.t("error.agent").arg(String(e.error))
+      open()
+      break
+    case "speaking": speaking = true; break
+    case "word": word(); break
+    case "quiet": speaking = false; break
+    case "settings":
+      settings = e
+      canSpeak = e.installed === true
+      muted = e.muted === true
+      break
+    case "unheard": notice = strings.t("unheard"); break
+    case "terminal": notice = strings.t("terminal").arg(String(e.agent)); break
+    case "forgotten":
+      asks = []
+      you = ""
+      reply = ""
+      step = ""
+      if (e.idle === true) opened = false
+      break
+    case "error":
+      notice = strings.t("error." + String(e.what)).arg(String(e.detail))
+      open()
+      break
+    }
+  }
+
+  readonly property alias strings: strings
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // A modifier is also pressed for shortcuts, which shouldn't flash the bubble.
+  Timer { id: heldLong; interval: 250; onTriggered: root.open() }
+
+  Timer { id: quiet; interval: 900; onTriggered: root.streaming = false }
+
+  Timer {
+    interval: Math.min(60000, 6000 + 70 * (root.reply.length + root.notice.length))
+    running: root.reading && root.phase === "idle" && !root.speaking && !root.hovered
+    onTriggered: root.reading = false
+  }
+
+  Process {
+    id: backend
+    property bool ready: false
+    command: ["python3", "-B", root.directory + "voice.py"]
+    stdinEnabled: true
+    stdout: SplitParser { onRead: function(line) { root.take(line) } }
+    stderr: SplitParser { onRead: function(line) { console.warn("voice:", line) } }
+    onStarted: {
+      ready = true
+      var commands = root.waiting
+      root.waiting = []
+      for (var i = 0; i < commands.length; i++) root.tell(commands[i])
+    }
+    onExited: function(code) {
+      ready = false
+      root.speaking = false
+      root.asks = []
+      root.phase = "idle"
+      if (code !== 0) root.notice = strings.t("error.backend")
+    }
+  }
+
+  FileView {
+    id: palette
+    path: Commons.Color.currentThemePath + "/colors.toml"
+    onLoaded: {
+      var found = /^\s*green\s*=\s*"(#[0-9a-fA-F]{6})"/m.exec(text())
+      root.listenColor = found ? found[1] : Commons.Color.accent
+    }
+  }
+  Connections {
+    target: Commons.Color
+    function onAccentChanged() { palette.reload() }
+    function onBackgroundChanged() { palette.reload() }
+  }
+
+  Bubble { id: bubble; voice: root }
+  readonly property alias bubble: bubble
+
+  IpcHandler {
+    target: "omaracle"
+    function press(): void { root.press() }
+    function hold(): void { root.hold() }
+    function release(): void { root.release() }
+    function toggle(): void { root.toggle() }
+    function show(): void { root.opened ? root.close() : root.open() }
+    function end(): void { root.end() }
+    function cancel(): void { root.tell({ do: "cancel" }) }
+    function say(text: string): void { root.say(text) }
+    function fresh(): void { root.tell({ do: "new" }) }
+    function settings(): void { root.showSettings() }
+    function mute(): void { root.tell({ do: "mute" }) }
+    function status(): string { return root.phase }
+  }
+}

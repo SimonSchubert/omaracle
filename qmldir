@@ -1,0 +1,7 @@
+singleton Voice 1.0 Voice.qml
+Orb 1.0 Orb.qml
+BarWidget 1.0 BarWidget.qml
+Bubble 1.0 Bubble.qml
+PixelBin 1.0 PixelBin.qml
+Choices 1.0 Choices.qml
+SettingsView 1.0 SettingsView.qml

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.simonschubert.omaracle",
+  "name": "Omaracle",
+  "version": "1.0.0",
+  "author": "Simon Schubert",
+  "license": "MIT",
+  "description": "Hold a key and talk: an ASCII orb on the edge of your screen listens, gets it done with your default agent and answers out loud.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omaracle",
+    "description": "Click to talk to your default agent, right-click to show or hide the orb.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
