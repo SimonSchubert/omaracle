@@ -41,9 +41,9 @@ class Verdict(unittest.TestCase):
 
 
 class Ears(unittest.TestCase):
-  def feed(self, ear, db, seconds):
-    for _ in range(int(seconds / 0.032)):
-      ear.feed(db, 0.032)
+  def feed(self, ear, db, seconds, swing=0):
+    for i in range(int(seconds / 0.032)):
+      ear.feed(db + swing * math.sin(i), 0.032)
 
   def test_room_noise_is_not_speech(self):
     ear = voice.Ear()
@@ -53,7 +53,7 @@ class Ears(unittest.TestCase):
   def test_speech_then_silence(self):
     ear = voice.Ear()
     self.feed(ear, -60, 0.5)
-    self.feed(ear, -25, 1)
+    self.feed(ear, -25, 1, 5)
     self.assertTrue(ear.heard)
     self.assertLess(ear.quiet, 0.1)
     self.assertGreater(ear.level, 0.5)
@@ -62,8 +62,32 @@ class Ears(unittest.TestCase):
 
   def test_speaking_at_once(self):
     ear = voice.Ear()
-    self.feed(ear, -22, 0.5)
+    self.feed(ear, -22, 0.5, 5)
     self.assertTrue(ear.heard)
+
+  def test_a_fan_starting_is_not_speech(self):
+    ear = voice.Ear()
+    self.feed(ear, -65, 0.5)
+    for i in range(100):
+      ear.feed(-65 + i * 0.3, 0.032)
+    self.feed(ear, -35, 3, 0.3)
+    self.assertFalse(ear.heard)
+
+  def test_a_drum_does_not_keep_it_listening(self):
+    ear = voice.Ear()
+    self.feed(ear, -20, 1, 5)
+    for _ in range(6):
+      self.feed(ear, -22, 0.07, 5)
+      self.feed(ear, -45, 0.45, 4)
+    self.assertGreaterEqual(ear.quiet, voice.SILENCE_S)
+
+  def test_the_end_is_noticed_over_music(self):
+    ear = voice.Ear()
+    self.feed(ear, -42, 0.5, 4)
+    self.feed(ear, -20, 1, 5)
+    self.feed(ear, -42, voice.SILENCE_S + ear.UNSURE_S + 0.1, 4)
+    self.assertTrue(ear.heard)
+    self.assertGreaterEqual(ear.quiet, voice.SILENCE_S)
 
   def test_loudness(self):
     tone = voice.array.array("h", [int(16384 * math.sin(i / 5)) for i in range(512)])

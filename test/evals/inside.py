@@ -37,7 +37,7 @@ for text in turns:
         time.sleep(3); r["sleep_before"] = int(sleeps()); stopped = time.monotonic(); v.tell(do="say", text="stop", aloud=True)
     elif k == "ask":
       r["asked"] += 1; r["asks"].append(e["verb"]+": "+e["what"]+" | "+e["detail"][:200]); v.tell(do="say", text=answers.pop(0) if answers else "yes", aloud=True)
-    elif k == "error": r["errors"].append(e["what"]+" "+str(e["detail"])); 
+    elif k == "error": r["errors"].append(e["what"]+" "+str(e["detail"]))
     elif k == "done":
       turn["dones"] += 1
       if e["error"]: r["errors"].append("done: "+e["error"])

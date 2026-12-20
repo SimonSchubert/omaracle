@@ -19,6 +19,7 @@ import threading
 import time
 import uuid
 import wave
+from collections import deque
 from pathlib import Path
 
 RATE = 16000
@@ -170,24 +171,49 @@ class Mouth:
 class Ear:
   """Tells speech from the room's own noise, and when the speaker has stopped."""
 
+  # Speech goes up and down all the time, a fan or a held chord doesn't: the least change from chunk to chunk, in dB.
+  LIVELY = 1.6
+  # What is this many dB quieter than the speaker is background. The speaker may get quieter too, by this many dB a second.
+  BEHIND = 12
+  FADE = 2
+  # Soft words can look like background, so with something to hear the end takes this much longer.
+  UNSURE_S = 0.7
+  # A drum is over sooner than this. Much more, and someone getting quieter is cut off.
+  WORD_S = 0.09
+
   def __init__(self):
     self.floor = None
+    self.last = None
+    self.moves = deque(maxlen=12)
+    self.voice = -90.0
     self.run = 0.0
     self.heard = False
+    self.silent = 0.0
+    self.unspoken = 0.0
     self.quiet = 0.0
     self.level = 0.0
 
   def feed(self, db, seconds):
     if self.floor is None:
       self.floor = min(db, -45.0)
+    if self.last is not None:
+      self.moves.append(min(abs(db - self.last), 12))
+    self.last = db
     rising = db > self.floor
     self.floor += (db - self.floor) * (0.01 if rising else 0.3)
     self.floor = max(-75.0, min(self.floor, -35.0))
-    speech = db > self.floor + 10 and db > -55
+    sound = db > self.floor + 10 and db > -55
+    lively = len(self.moves) > 1 and sum(self.moves) / len(self.moves) >= self.LIVELY
+    speech = sound and lively and db > self.voice - self.BEHIND
+    self.voice -= self.FADE * seconds
+    if speech:
+      self.voice = db if self.voice < -80 else max(self.voice, self.voice + (db - self.voice) * 0.35)
     self.run = self.run + seconds if speech else 0.0
     if self.run >= 0.1:
       self.heard = True
-    self.quiet = 0.0 if speech else self.quiet + seconds
+    self.silent = 0.0 if sound else self.silent + seconds
+    self.unspoken = 0.0 if self.run >= self.WORD_S else self.unspoken + seconds
+    self.quiet = max(self.silent, self.unspoken - self.UNSURE_S)
     target = max(0.0, min(1.0, (db - self.floor - 4) / 32))
     self.level += (target - self.level) * (0.6 if target > self.level else 0.25)
     return self.level
