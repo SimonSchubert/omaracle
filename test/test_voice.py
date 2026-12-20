@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -464,6 +465,51 @@ class Conversation(unittest.TestCase):
     self.voice.on_command({"do": "lock", "locked": False})
     self.assertTrue(self.voice.speaks())
 
+  def test_locking_stops_the_dictation_app_and_deletes_the_recording_at_once(self):
+    started, done = threading.Event(), []
+    def dictation(path, stop):
+      started.set()
+      try:
+        return safe.run(["sleep", "30"], 60, stop=stop)
+      except safe.Stopped:
+        done.append(Path(path).exists())
+        raise
+    self.voice.dictation = "voxtype"
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(voice, "RUNTIME", Path(folder)), \
+        mock.patch.dict(voice.DICTATION, voxtype=dictation):
+      self.voice.on_recorded(self.voice.take, b"\0" * 100, True)
+      self.assertEqual(self.voice.state, "transcribing")
+      self.assertTrue(started.wait(5))
+      self.assertEqual(len(list(Path(folder).glob("omaracle-*.wav"))), 1)
+      begun = time.monotonic()
+      self.voice.on_command({"do": "lock", "locked": True})
+      self.assertEqual(list(Path(folder).glob("omaracle-*.wav")), [])
+      event = self.voice.events.get(timeout=5)
+      self.assertLess(time.monotonic() - begun, 1)
+      self.assertEqual(done, [False])
+      self.voice.on_transcribed(*event[1:])
+      self.voice.agent.prompt.assert_not_called()
+      self.assertIsNone(self.voice.dictating)
+
+  def test_a_recording_ends_in_time_also_when_the_microphone_gives_nothing(self):
+    recorder = subprocess.Popen(["sleep", "30"], stdout=subprocess.PIPE)
+    begun = time.monotonic()
+    with mock.patch.object(voice, "LONGEST_S", 0.3):
+      self.voice._record(recorder, 7)
+    self.assertLess(time.monotonic() - begun, 3)
+    self.assertIsNotNone(recorder.poll())
+    self.assertEqual(self.voice.events.get_nowait(), ("recorded", 7, None, False))
+
+  def test_superwhisper_cancels_only_its_own_transcription(self):
+    stop = threading.Event()
+    stop.set()
+    for status, cancels in (({"session_id": 5, "phase": "transcribing"}, True), ({"session_id": 6, "phase": "recording"}, False),
+                            ({"session_id": 5, "phase": "idle"}, False)):
+      with mock.patch.object(safe, "run", return_value=mock.Mock(returncode=0, stdout='{"session_id": 5}', stderr="")) as run, \
+          mock.patch.object(voice, "whisper", return_value=status), self.assertRaises(safe.Stopped):
+        voice.superwhisper("x.wav", stop)
+      self.assertEqual(mock.call(["superwhisper", "cancel"], 5) in run.call_args_list, cancels)
+
   def test_a_dropped_recording_is_never_sent(self):
     self.voice.state, self.voice.recorder, take = "listening", mock.Mock(), self.voice.take
     self.voice.on_command({"do": "cancel"})
@@ -801,6 +847,14 @@ class Safe(unittest.TestCase):
         safe.run(["sh", "-c", command], 0.3, 1000)
     self.assertLess(time.monotonic() - started, 5)
 
+  def test_a_command_ends_at_once_when_stopped(self):
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    started = time.monotonic()
+    with self.assertRaises(safe.Stopped):
+      safe.run(["sh", "-c", "sleep 30 & sleep 30"], 60, stop=stop)
+    self.assertLess(time.monotonic() - started, 2)
+
 
 class Process(unittest.TestCase):
   def claude(self, script):
@@ -859,7 +913,7 @@ class Process(unittest.TestCase):
 class Dictation(unittest.TestCase):
   def heard(self, backend, code=0, out="", err=""):
     with mock.patch.object(safe, "run", return_value=mock.Mock(returncode=code, stdout=out, stderr=err)):
-      return backend("x.wav")[0]
+      return backend("x.wav", threading.Event())[0]
 
   def test_voxtype_prints_about_the_file_first(self):
     head = 'Loading audio file: "x.wav"\nAudio format: 16000 Hz, 1 channel(s), Int\nProcessing 32000 samples (2.00s)...\n\n'

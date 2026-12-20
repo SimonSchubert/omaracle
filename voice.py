@@ -247,9 +247,9 @@ def whisper(command, **params):
   return reply
 
 
-def superwhisper(path):
+def superwhisper(path, stop):
   """Superwhisper's text for a recording, without it pasting anything, and the language; "" when it heard no words."""
-  done = safe.run(["superwhisper", "transcribe", str(path)], 30)
+  done = safe.run(["superwhisper", "transcribe", str(path)], 30, stop=stop)
   try:
     job = json.loads(done.stdout)["session_id"]
   except (ValueError, KeyError, TypeError):
@@ -257,6 +257,11 @@ def superwhisper(path):
   end, settled = time.monotonic() + 90, None
   while time.monotonic() < end:
     status = whisper("status")
+    if stop.is_set():
+      # Only while it is still on this recording, so that it never cancels the user's own dictation.
+      if status.get("session_id") == job and status.get("phase") in ("transcribing", "processing", "warming"):
+        safe.run(["superwhisper", "cancel"], 5)
+      raise safe.Stopped("superwhisper was stopped")
     last = status.get("last") or {}
     if last.get("session_id") == job:
       return str(last.get("text") or "").strip(), str(last.get("language") or "")
@@ -277,8 +282,8 @@ NO_WORDS = re.compile(r"\s*(?:[\[(][^\])]*[\])]\s*)*")
 HEX_NO_SPEECH = 4
 
 
-def printed(command, nothing=None):
-  done = safe.run(command, 120)
+def printed(command, stop, nothing=None):
+  done = safe.run(command, 120, stop=stop)
   if done.returncode and done.returncode == nothing:
     return ""
   if done.returncode:
@@ -287,16 +292,16 @@ def printed(command, nothing=None):
   return done.stdout
 
 
-def voxtype(path):
+def voxtype(path, stop):
   """Voxtype prints three lines about the file before the text."""
-  lines = printed(["voxtype", "--quiet", "transcribe", str(path)]).splitlines()
+  lines = printed(["voxtype", "--quiet", "transcribe", str(path)], stop).splitlines()
   start = next((i + 1 for i, line in enumerate(lines) if line.startswith("Processing ")), 0)
   text = " ".join(" ".join(lines[start:]).split())
   return "" if NO_WORDS.fullmatch(text) else text, ""
 
 
-def hex_(path):
-  return " ".join(printed(["hex", "transcribe", str(path)], nothing=HEX_NO_SPEECH).split()), ""
+def hex_(path, stop):
+  return " ".join(printed(["hex", "transcribe", str(path)], stop, nothing=HEX_NO_SPEECH).split()), ""
 
 
 DICTATION = {"superwhisper": superwhisper, "voxtype": voxtype, "hex": hex_}
@@ -395,6 +400,15 @@ def default_agent():
   return default("agent")
 
 
+def end_process(process):
+  process.terminate()
+  try:
+    process.wait(2)
+  except subprocess.TimeoutExpired:
+    process.kill()
+    process.wait()
+
+
 def tidy():
   """Removes what a shell that ended suddenly left behind."""
   for name, seconds in (("omaracle-*.wav", 600), ("omaracle-*.md", 24 * 3600)):
@@ -417,7 +431,8 @@ class Voice:
     # The question that was open when the user began to talk.
     self.about = None
     self.locked = False
-    self.file = None
+    # The transcription under way: (its stop Event, its recording's path).
+    self.dictating = None
     self.state = "idle"
     self.recorder = None
     self.take = 0
@@ -451,9 +466,8 @@ class Voice:
       self._run()
     finally:
       self.drop_recording()
+      self.drop_transcription()
       self.mouth.close()
-      if self.file:
-        Path(self.file).unlink(missing_ok=True)
       if self.agent:
         self.agent.finish()
 
@@ -578,7 +592,7 @@ class Voice:
         self.drop_recording()
         self.settle()
       elif self.state == "transcribing":
-        self.take += 1
+        self.drop_transcription()
         self.settle()
       elif self.mouth.busy and not self.busy:
         self.hush()
@@ -586,7 +600,7 @@ class Voice:
         self.interrupt()
     elif do == "end":
       self.drop_recording()
-      self.take += 1
+      self.drop_transcription()
       if self.busy:
         self.interrupt()
       if self.unfinished():
@@ -597,7 +611,7 @@ class Voice:
       self.locked = command.get("locked") is True
       if self.locked:
         self.drop_recording()
-        self.take += 1
+        self.drop_transcription()
         self.hush()
         self.settle()
     elif do == "hush":
@@ -626,7 +640,7 @@ class Voice:
       self.answer(str(command.get("id")), command.get("allow") is True)
     elif do == "new":
       self.drop_recording()
-      self.take += 1
+      self.drop_transcription()
       self.forget()
       self.settle()
 
@@ -648,7 +662,7 @@ class Voice:
   def listen(self):
     if self.locked:
       return
-    self.take += 1
+    self.drop_transcription()
     self.about = self.asks[0] if self.asks else None
     self.hush()
     self.dictation = self.settings["dictation"] or default_dictation()
@@ -682,6 +696,10 @@ class Voice:
 
   def _record(self, recorder, take):
     ear, sound, started = Ear(), bytearray(), time.monotonic()
+    # A read can wait for the microphone, so the limit is kept by the clock as well.
+    deadline = threading.Timer(LONGEST_S, end_process, (recorder,))
+    deadline.daemon = True
+    deadline.start()
     while True:
       chunk = recorder.stdout.read(CHUNK * 2)
       if len(chunk) < CHUNK * 2:
@@ -690,10 +708,12 @@ class Voice:
       level = ear.feed(loudness(chunk), CHUNK / RATE)
       self.events.put(("level", take, level))
       seconds = len(sound) / 2 / RATE
-      if not self.held and (ear.heard and ear.quiet >= SILENCE_S or not ear.heard and seconds >= NO_SPEECH_S) or seconds >= LONGEST_S:
+      if not self.held and (ear.heard and ear.quiet >= SILENCE_S or not ear.heard and seconds >= NO_SPEECH_S) \
+          or time.monotonic() - started >= LONGEST_S:
         recorder.terminate()
         break
-    recorder.wait()
+    deadline.cancel()
+    end_process(recorder)
     if not sound and time.monotonic() - started < 2:
       self.events.put(("recorded", take, None, False))
     else:
@@ -713,6 +733,15 @@ class Voice:
       self.recorder.terminate()
       self.recorder = None
 
+  def drop_transcription(self):
+    """Whatever the dictation app was told, its result is thrown away; it is stopped, and the recording deleted, at once."""
+    self.take += 1
+    if self.dictating:
+      stop, path = self.dictating
+      stop.set()
+      Path(path).unlink(missing_ok=True)
+      self.dictating = None
+
   def on_recorded(self, take, sound, heard):
     if take != self.take:
       return
@@ -724,29 +753,33 @@ class Voice:
       self.emit("unheard")
       self.settle()
     else:
+      try:
+        handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".wav", dir=RUNTIME)
+        with os.fdopen(handle, "wb") as file, wave.open(file, "wb") as out:
+          out.setnchannels(1)
+          out.setsampwidth(2)
+          out.setframerate(RATE)
+          out.writeframes(sound)
+      except OSError as e:
+        self.emit("error", what="dictation", detail=str(e))
+        self.settle()
+        return
+      self.dictating = (threading.Event(), path)
       self.become("transcribing")
-      threading.Thread(target=self._transcribe, args=(take, sound, DICTATION[self.dictation]), daemon=True).start()
+      threading.Thread(target=self._transcribe, args=(take, *self.dictating, DICTATION[self.dictation]), daemon=True).start()
 
-  def _transcribe(self, take, sound, transcribe):
-    path = None
+  def _transcribe(self, take, stop, path, transcribe):
     try:
-      handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".wav", dir=RUNTIME)
-      self.file = path
-      with os.fdopen(handle, "wb") as file, wave.open(file, "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(RATE)
-        out.writeframes(sound)
-      self.events.put(("transcribed", take, *transcribe(path), None))
+      self.events.put(("transcribed", take, *transcribe(path, stop), None))
     except Exception as e:
       self.events.put(("transcribed", take, "", "", str(e)))
     finally:
-      if path:
-        Path(path).unlink(missing_ok=True)
+      Path(path).unlink(missing_ok=True)
 
   def on_transcribed(self, take, text, lang, error):
     if take != self.take:
       return
+    self.dictating = None
     if error:
       self.emit("error", what="dictation", detail=error)
       self.settle()

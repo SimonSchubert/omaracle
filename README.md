@@ -93,10 +93,13 @@ defaults until you choose "custom", which offers the installed ones that Omaracl
 
 ## What it does with your voice and your computer
 
-- It records only while the orb listens, five minutes at most, and never behind a locked screen: locking throws a recording
-  away and silences replies. The recording is a temporary file for the dictation app and is deleted right
-  after. Voxtype and Hex transcribe on your computer. Superwhisper uses its cloud if that is its mode, and keeps these in
-  its history like any dictation.
+- It records only while the orb listens, five minutes by the clock at most, and never behind a locked screen.
+- The recording is a temporary file only you can read, for the dictation app, deleted as soon as it has the text.
+- Locking the screen, "cancel" or a new request deletes it at once, stops the dictation app's work on it and throws its
+  text away. Locking also silences replies.
+- Voxtype and Hex transcribe on your computer, and stopping them ends them. Superwhisper uses its cloud if that is its mode,
+  and keeps these in its history like any dictation. Omaracle asks it to cancel, but what it already sent to its cloud can't
+  be called back.
 - What you said goes to your agent, as if you had typed it there. It isn't passed in arguments, where other users of the
   computer could read it.
 - The agent can run commands and change files. Claude, Grok and Codex decide by themselves what is safe, as with

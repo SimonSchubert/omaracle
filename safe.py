@@ -61,8 +61,12 @@ def lines(pipe, most):
     cut = not ends
 
 
-def run(command, seconds, most=MOST):
-  """Like subprocess.run, but ends the command when it takes longer or prints more."""
+class Stopped(RuntimeError):
+  pass
+
+
+def run(command, seconds, most=MOST, stop=None):
+  """Like subprocess.run, but ends the command when it takes longer, prints more or stop (an Event) is set."""
   process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
   end = time.monotonic() + seconds
   printed = {process.stdout: bytearray(), process.stderr: bytearray()}
@@ -71,7 +75,9 @@ def run(command, seconds, most=MOST):
       for pipe in printed:
         pipes.register(pipe, selectors.EVENT_READ)
       while pipes.get_map():
-        ready = pipes.select(max(0, end - time.monotonic()))
+        ready = pipes.select(max(0, min(end - time.monotonic(), 0.05 if stop else 3600)))
+        if stop and stop.is_set():
+          raise Stopped(f"{command[0]} was stopped")
         if time.monotonic() >= end:
           raise RuntimeError(f"{command[0]} took too long")
         for key, _ in ready:
@@ -81,10 +87,12 @@ def run(command, seconds, most=MOST):
           printed[key.fileobj] += chunk
           if len(printed[key.fileobj]) > most:
             raise RuntimeError(f"{command[0]} printed too much")
-    try:
-      process.wait(max(0.1, end - time.monotonic()))
-    except subprocess.TimeoutExpired:
-      raise RuntimeError(f"{command[0]} took too long")
+    while process.poll() is None:
+      if stop and stop.is_set():
+        raise Stopped(f"{command[0]} was stopped")
+      if time.monotonic() >= end:
+        raise RuntimeError(f"{command[0]} took too long")
+      time.sleep(0.02)
   except BaseException:
     # Not waited for yet, so the number can't belong to another process.
     if process.returncode is None:
