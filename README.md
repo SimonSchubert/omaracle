@@ -78,7 +78,8 @@ With one of the shortcuts above:
 | Leave it working | something long goes on in the background, and it tells you when it's done |
 | Talk when it asks | say yes or no, or what to do instead |
 
-`omarchy-shell omaracle say "<text>"` asks without speaking (like all arguments, other programs can see the text while it runs); `cancel`, `fresh` (new conversation), `mute`, `settings` and
+`omarchy-shell omaracle say "<text>"` asks without speaking (like all arguments, other programs can see the text while it runs). It never
+answers a question the agent asked, and does nothing while the screen is locked; `cancel`, `fresh` (new conversation), `mute`, `settings` and
 `status` work too.
 
 ## Settings

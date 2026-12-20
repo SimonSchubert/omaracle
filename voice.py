@@ -638,9 +638,14 @@ class Voice:
         self.mouth.flush(self.lang)
         self.say(str(command.get("text") or ""), str(command.get("lang") or self.lang)[:2])
     elif do == "say" and str(command.get("text") or "").strip():
+      # Text from another program never answers a question: only the buttons or the user's voice do.
+      if self.locked or self.asks:
+        self.emit("error", what="locked" if self.locked else "typed", detail="")
+        self.settle()
+        return
       self.aloud = command.get("aloud") is True
-      self.said(str(command["text"]).strip()[:safe.TEXT])
-    elif do == "answer":
+      self.said(str(command["text"]).strip()[:safe.TEXT], None)
+    elif do == "answer" and not self.locked:
       self.answer(str(command.get("id")), command.get("allow") is True)
     elif do == "new":
       self.drop_recording()
@@ -809,9 +814,10 @@ class Voice:
 
   # ---- the agent
 
-  def said(self, text, about=...):
+  def said(self, text, about):
+    """What the user said; about is the question that was open when they began to talk, the only one it can answer."""
     answer = verdict(text)
-    asked = self.asks and about in (..., self.asks[0])
+    asked = self.asks and about == self.asks[0]
     if self.asks and not asked and answer:
       # The question came after they began to talk, so this is no yes to it.
       self.emit("error", what="late", detail="")

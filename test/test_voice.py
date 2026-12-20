@@ -332,7 +332,7 @@ class Conversation(unittest.TestCase):
 
   def test_words_that_are_no_answer_refuse_and_are_passed_on(self):
     self.voice.busy, self.voice.asks = True, ["r"]
-    self.voice.said("put it in Downloads")
+    self.voice.said("put it in Downloads", self.voice.asks[0] if self.voice.asks else None)
     self.voice.agent.answer.assert_called_once_with("r", False, "put it in Downloads")
 
   def test_a_waiting_request_follows_without_a_pause(self):
@@ -343,7 +343,7 @@ class Conversation(unittest.TestCase):
 
   def test_stop_interrupts_a_task(self):
     self.voice.busy = True
-    self.voice.said("Stop.")
+    self.voice.said("Stop.", self.voice.asks[0] if self.voice.asks else None)
     self.voice.agent.interrupt.assert_called_once()
     self.voice.agent.prompt.assert_not_called()
 
@@ -352,7 +352,7 @@ class Conversation(unittest.TestCase):
     self.voice.settings.put(folder=folder)
     with tempfile.TemporaryDirectory() as runtime, mock.patch.object(voice, "RUNTIME", Path(runtime)), \
          mock.patch.object(voice, "default_agent", return_value="amp"), mock.patch.object(voice.subprocess, "Popen") as popen:
-      self.voice.said("--help; rm x")
+      self.voice.said("--help; rm x", self.voice.asks[0] if self.voice.asks else None)
       file, = Path(runtime).iterdir()
       self.assertEqual(file.read_text(), "--help; rm x\n")
       self.assertEqual(file.stat().st_mode & 0o777, 0o600)
@@ -363,7 +363,7 @@ class Conversation(unittest.TestCase):
       self.assertEqual(popen.call_args[1]["cwd"], folder)
       self.assertIn(("terminal", {"agent": "amp"}), self.out)
       self.voice.aloud = True
-      self.voice.said("hello")
+      self.voice.said("hello", self.voice.asks[0] if self.voice.asks else None)
       self.assertTrue(any("misheard" in f.read_text() for f in Path(runtime).iterdir()))
 
   def test_the_terminal_is_no_way_around_asking(self):
@@ -371,7 +371,7 @@ class Conversation(unittest.TestCase):
     for name, there, what in (("amp", True, "cantask"), ("codex", False, "missing"), ("", True, "noagent")):
       with mock.patch.object(voice, "default_agent", return_value=name), mock.patch.object(voice.subprocess, "Popen") as popen, \
            mock.patch.object(agents.shutil, "which", return_value="/x" if there else None):
-        self.voice.said("hello")
+        self.voice.said("hello", self.voice.asks[0] if self.voice.asks else None)
       popen.assert_not_called()
       self.assertEqual(self.errors()[-1], what)
 
@@ -535,6 +535,30 @@ class Conversation(unittest.TestCase):
         voice.superwhisper("x.wav", stop)
       self.assertEqual(mock.call(["superwhisper", "cancel"], 5) in run.call_args_list, cancels)
 
+  def test_text_from_other_programs_never_answers_a_question(self):
+    self.voice.busy, self.voice.asks, self.voice.state = True, ["r"], "asking"
+    for text in ("yes", "no", "do it", "put it in Downloads"):
+      self.voice.on_command({"do": "say", "text": text})
+    self.voice.agent.answer.assert_not_called()
+    self.voice.agent.prompt.assert_not_called()
+    self.assertEqual((self.voice.asks, self.voice.state, self.out[-1][1]["what"]), (["r"], "asking", "typed"))
+    self.voice.on_command({"do": "lock", "locked": True})
+    self.voice.on_command({"do": "say", "text": "yes"})
+    self.voice.on_command({"do": "answer", "id": "r", "allow": True})
+    self.voice.agent.answer.assert_not_called()
+    self.assertEqual(self.out[-1][1]["what"], "locked")
+    self.voice.on_command({"do": "lock", "locked": False})
+    self.voice.on_command({"do": "answer", "id": "r", "allow": True})
+    self.voice.agent.answer.assert_called_once_with("r", True, None)
+
+  def test_text_from_other_programs_asks_when_no_question_is_open(self):
+    with mock.patch.object(self.voice, "said") as said:
+      self.voice.on_command({"do": "say", "text": "what time is it"})
+      said.assert_called_once_with("what time is it", None)
+      self.voice.on_command({"do": "lock", "locked": True})
+      self.voice.on_command({"do": "say", "text": "and the date"})
+      said.assert_called_once()
+
   def test_a_dropped_recording_is_never_sent(self):
     self.voice.state, self.voice.recorder, take = "listening", mock.Mock(), self.voice.take
     self.voice.on_command({"do": "cancel"})
@@ -596,7 +620,7 @@ class Conversation(unittest.TestCase):
     self.voice.on_agent(it, {**self.TASK, "tasks": []})
     self.voice.on_agent(it, self.TURN)
     self.assertEqual((self.voice.state, self.voice.running), ("working", 0))
-    self.voice.said("stop")
+    self.voice.said("stop", self.voice.asks[0] if self.voice.asks else None)
     it.interrupt.assert_called_once()
 
   def idle(self):
@@ -720,7 +744,7 @@ class Conversation(unittest.TestCase):
 
   def test_an_agent_that_ignores_stop_is_ended_but_not_the_conversation(self):
     it = self.events(self.TURN)
-    self.voice.said("stop")
+    self.voice.said("stop", self.voice.asks[0] if self.voice.asks else None)
     self.later(voice.STOP_S + 1)
     it.stop.assert_called_once()
     self.assertEqual((self.errors(), self.voice.state), (["stuck"], "idle"))
@@ -728,7 +752,7 @@ class Conversation(unittest.TestCase):
 
   def test_an_agent_that_stops_is_left_running(self):
     it = self.events(self.TURN)
-    self.voice.said("stop")
+    self.voice.said("stop", self.voice.asks[0] if self.voice.asks else None)
     self.voice.on_agent(it, self.DONE)
     self.voice.on_agent(it, self.TURN)
     self.later(voice.STOP_S + 1)
@@ -774,10 +798,10 @@ class Conversation(unittest.TestCase):
     old.folder = "/elsewhere"
     with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(agents, "start") as start:
       self.voice.busy = True
-      self.voice.said("and this too")
+      self.voice.said("and this too", self.voice.asks[0] if self.voice.asks else None)
       old.stop.assert_not_called()
       self.voice.busy = False
-      self.voice.said("hello")
+      self.voice.said("hello", self.voice.asks[0] if self.voice.asks else None)
       old.stop.assert_called_once()
       start.assert_called_once_with("claude", self.voice.events, "auto", new, None)
 
@@ -790,7 +814,7 @@ class Conversation(unittest.TestCase):
       for chosen in ("codex", ""):
         self.put("agent", chosen)
         self.voice.busy = False
-        self.voice.said("hello")
+        self.voice.said("hello", self.voice.asks[0] if self.voice.asks else None)
         self.assertEqual(start.call_args[0][0], chosen or "claude")
       for chosen in ("voxtype", ""):
         self.put("dictation", chosen)
@@ -816,7 +840,7 @@ class Conversation(unittest.TestCase):
     self.put("agent", "codex")
     with tempfile.TemporaryDirectory() as runtime, mock.patch.object(voice, "RUNTIME", Path(runtime)), \
          mock.patch.object(agents, "trouble", return_value="missing"), mock.patch.object(voice.subprocess, "Popen") as popen:
-      self.voice.said("hello")
+      self.voice.said("hello", self.voice.asks[0] if self.voice.asks else None)
     self.assertEqual(popen.call_args[0][0][:4], ["omarchy-agent", "--agent", "codex", "--prompt"])
 
   def test_dictation_that_cannot_be_used_says_why(self):
