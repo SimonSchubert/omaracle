@@ -8,6 +8,8 @@ home="${XDG_DATA_HOME:-$HOME/.local/share}/omaracle"
 model="$home/supertonic-3-tts-int8"
 from="https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4"
 mkdir -p "$model"
+# What an older version put there may be readable by others.
+chmod -R go-rwx "$home"
 
 exec 9>"$home/setup.lock"
 flock --nonblock 9 || { echo "It is being installed already." >&2; exit 1; }
