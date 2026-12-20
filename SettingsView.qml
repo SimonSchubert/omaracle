@@ -21,6 +21,23 @@ Column {
     var base = Quickshell.env("HOME")
     return path === base ? "~" : path.indexOf(base + "/") === 0 ? "~" + path.slice(base.length) : path
   }
+  // Omarchy's default, or one of those installed, which show once "custom" is chosen.
+  function sources(key) {
+    var chosen = now[key] || "", standard = now.defaults ? now.defaults[key] : ""
+    var found = now.choices ? now.choices[key] : []
+    if (chosen !== "" && found.indexOf(chosen) < 0) found = found.concat([chosen])
+    var options = [{ value: "default", label: standard ? strings.t("source.named").arg(standard) : strings.t("source.default") }]
+    if (found.length > 0) options.push({ value: "custom", label: strings.t("source.custom") })
+    return chosen === "" ? options : options.concat(found.map(function(name) { return { value: name, label: name } }))
+  }
+  function pickSource(key, value) {
+    if (value === "custom") {
+      if (now[key]) return
+      var found = now.choices[key]
+      value = found.indexOf(now.defaults[key]) >= 0 ? now.defaults[key] : found[0]
+    }
+    set(key, value === "default" ? "" : value)
+  }
   // Voices 0 to 4 are female, 5 to 9 male.
   readonly property int male: now.voice >= 5 ? 5 : 0
 
@@ -72,6 +89,17 @@ Column {
     text: root.problem
   }
 
+  Repeater {
+    model: ["agent", "dictation"]
+    Choices {
+      required property string modelData
+      width: root.width
+      label: root.strings.t("set." + modelData)
+      options: root.sources(modelData)
+      values: root.now[modelData] ? ["custom", root.now[modelData]] : ["default"]
+      onPicked: function(value) { root.pickSource(modelData, value) }
+    }
+  }
   Choices {
     width: parent.width
     visible: root.voice.canSpeak
@@ -120,10 +148,27 @@ Column {
   }
   Choices {
     width: parent.width
+    label: root.strings.t("set.size")
+    options: Array.from({ length: root.voice.bubble.orbSizes }, function(_, i) { return { value: i, label: Commons.I18n.formatNumber(i + 1) } })
+    value: String(root.voice.bubble.orbSize)
+    onPicked: function(value) { root.voice.bubble.resize(Number(value)) }
+  }
+  Choices {
+    width: parent.width
     label: root.strings.t("set.permissions")
     options: ["auto", "manual"].map(function(v) { return { value: v, label: root.strings.t("permissions." + v) } })
     value: String(root.now.permissions)
     onPicked: function(value) { root.set("permissions", value) }
+  }
+  Text {
+    width: parent.width
+    visible: root.now.permissions === "manual" ? root.now.asks === false : root.now.acts === true
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+    color: Commons.Color.muted
+    font.family: Style.font.family
+    font.pixelSize: Style.font.body
+    text: root.strings.t(root.now.permissions === "manual" ? "permissions.own" : "permissions.acts").arg(String(root.now.using))
   }
   Choices {
     width: parent.width

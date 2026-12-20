@@ -1,0 +1,5 @@
+{
+  "name": "omaracle",
+  "version": "1.0.0",
+  "description": "With \"before every change\" in Omaracle's settings, this has Grok ask there, also when rules in ~/.grok or ~/.claude allow everything."
+}

@@ -31,6 +31,9 @@ Item {
   property bool setting: false
   property bool recording: false
   property var waiting: []
+  property bool locked: false
+  // One on each screen's bar.
+  property int widgets: 0
 
   readonly property var ask: asks.length > 0 ? asks[0] : null
   readonly property string orbMode: (phase === "working" || phase === "idle") && (streaming || speaking) ? "speaking" : phase === "transcribing" ? "working" : phase
@@ -57,21 +60,44 @@ Item {
   function talk() { press(); release() }
   function toggle() { opened ? close() : talk() }
 
+  // Behind a locked screen nothing is recorded or read aloud.
+  onLockedChanged: {
+    if (locked) { holding = false; heldLong.stop() }
+    if (backend.ready) tell({ do: "lock", locked: locked })
+  }
+
+  // Turned off, the plugin must not go on listening or working. Without a screen there is no bar either, and work goes on.
+  readonly property bool off: widgets === 0 && Quickshell.screens.some(function(s) { return s.name !== "" && s.name !== "FALLBACK" })
+  Timer {
+    interval: 5000
+    running: root.off
+    onTriggered: {
+      root.opened = false
+      root.holding = false
+      root.waiting = []
+      // What is said from now on waits for a new one instead of going to this one as it ends.
+      backend.ready = false
+      backend.running = false
+    }
+  }
+
   function tell(command) {
     if (backend.ready) {
       backend.write(JSON.stringify(command) + "\n")
       return
     }
-    waiting = waiting.concat([command])
+    if (waiting.length < 50) waiting = waiting.concat([command])
     backend.running = true
   }
 
   function press() {
+    if (locked) return
     notice = ""
     open()
     tell({ do: "press" })
   }
   function hold() {
+    if (locked) return
     notice = ""
     holding = true
     tell({ do: "press", modifier: true })
@@ -88,7 +114,7 @@ Item {
   }
 
   function stepText(verb, what) {
-    var known = ["run", "read", "write", "edit", "search", "web", "subtask"]
+    var known = ["run", "read", "write", "edit", "delete", "search", "web", "subtask"]
     return strings.t("step." + (known.indexOf(verb) >= 0 ? verb : "tool")).arg(what)
   }
 
@@ -111,7 +137,7 @@ Item {
       break
     case "paragraph": if (reply !== "") reply += "\n\n"; break
     case "text":
-      reply += String(e.text)
+      if (reply.length < 100000) reply += String(e.text)
       if (settings.text !== "unspoken" || e.aloud !== true) reading = true
       streaming = true
       quiet.restart()
@@ -158,6 +184,11 @@ Item {
 
   readonly property alias strings: strings
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  // Removed and added again, or updated, the plugin has new files that the old watchers don't see.
+  onWidgetsChanged: if (widgets === 1) {
+    strings.directory = ""
+    strings.directory = Qt.resolvedUrl("i18n")
+  }
 
   // A modifier is also pressed for shortcuts, which shouldn't flash the bubble.
   Timer { id: heldLong; interval: 250; onTriggered: root.open() }
@@ -179,6 +210,7 @@ Item {
     stderr: SplitParser { onRead: function(line) { console.warn("voice:", line) } }
     onStarted: {
       ready = true
+      if (root.locked) root.tell({ do: "lock", locked: true })
       var commands = root.waiting
       root.waiting = []
       for (var i = 0; i < commands.length; i++) root.tell(commands[i])
@@ -189,6 +221,7 @@ Item {
       root.asks = []
       root.phase = "idle"
       if (code !== 0) root.notice = strings.t("error.backend")
+      if (root.waiting.length > 0) Qt.callLater(function() { backend.running = true })
     }
   }
 
@@ -211,6 +244,7 @@ Item {
 
   IpcHandler {
     target: "omaracle"
+    enabled: root.widgets > 0
     function press(): void { root.press() }
     function hold(): void { root.hold() }
     function release(): void { root.release() }

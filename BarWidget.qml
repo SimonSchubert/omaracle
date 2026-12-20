@@ -13,6 +13,14 @@ BarWidget {
   readonly property string phase: Voice.phase
   readonly property bool opened: Voice.opened
 
+  readonly property bool locked: bar !== null && bar.sessionLocked === true
+  onLockedChanged: Voice.locked = locked
+  Component.onCompleted: {
+    Voice.widgets++
+    Voice.locked = locked
+  }
+  Component.onDestruction: Voice.widgets--
+
   function open() { if (!Voice.opened) Voice.talk() }
   function close() { Voice.close() }
 

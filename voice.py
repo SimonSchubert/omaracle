@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The voice agent behind the bubble: microphone -> the default dictation app -> the default agent.
+"""The voice agent behind the bubble: microphone -> the dictation app -> the agent, by default those chosen in Omarchy.
 
 Reads one JSON command per line on stdin and writes one JSON event per line on stdout.
 """
@@ -17,10 +17,12 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 import wave
 from collections import deque
 from pathlib import Path
+
+import agents
+import safe
 
 RATE = 16000
 CHUNK = 512
@@ -30,7 +32,7 @@ NO_SPEECH_S = 8
 LONGEST_S = 300
 IDLE_STOP_S = 600
 RESUME_S = 12 * 3600
-# How long Claude may say nothing: while it thinks, while a tool runs (a command of its own gets up to 10 minutes), after a stop.
+# How long the agent may say nothing: while it thinks, while a tool runs (a command of its own gets up to 10 minutes), after a stop.
 SILENT_S = 180
 SILENT_TOOL_S = 900
 STOP_S = 15
@@ -39,25 +41,6 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "o
 SESSION = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "omaracle-session.json"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 
-PROMPT = (
-  "You are talking with the user through a voice interface on their Omarchy desktop (Arch Linux with Hyprland): what "
-  "they say reaches you as speech-to-text, which can mishear words, and your replies show in a small card and are read aloud. Talk "
-  "like a person in a conversation: one to three short sentences, longer only when asked. Answer, then stop: no "
-  "preamble, no repeating their question, no offers of further help. Answer in the language the user speaks. Never "
-  "use markdown, lists, headings, code blocks, tables, emoji or URLs; say numbers and symbols the way you'd "
-  "say them out loud, but write file names as they are, like notes.txt, and name a folder instead of its whole path. For a task with tools, say once in a few words what "
-  "you're going to do, then work without talking about each step, and at the end say the outcome in a sentence or "
-  "two. Names are what speech-to-text gets wrong most: take what they most likely meant and go ahead, and ask only "
-  "when it could be quite different things. Act on the running desktop: the `omarchy` command (`omarchy commands`) "
-  "and `hyprctl` control it. Start a program so that it outlives you, with `uwsm-app -- <program>`. Run what takes "
-  "longer than a minute in the background, say that it's running, and say the outcome when it's done. For reminders use "
-  "`omarchy reminder`. For administrator rights use `pkexec`, which asks the user for the password in a window; `sudo` "
-  "can't ask here. You run inside the Omarchy shell, so restarting it ends you: when that's needed, do everything else "
-  "first, then run `systemd-run --user --on-active=15 omarchy-restart-shell` and say that it restarts in a moment. "
-  "Links, code, addresses and long lists can't be read aloud: open them when the user wants to see them, otherwise copy "
-  "them with `wl-copy`, and say which you did. When the user "
-  "turns down something you asked to do, don't do it another way: say what you'd do instead or ask."
-)
 
 def _only(phrases, fillers):
   """Matches when there is nothing else in it: "yes, but not that one" is no yes."""
@@ -144,6 +127,8 @@ class Mouth:
     while (match := SENTENCE.search(self.buffer)) and (match.end() < len(self.buffer) or self.buffer.endswith("\n")):
       self.say(self.buffer[:match.end()], lang)
       self.buffer = self.buffer[match.end():]
+    if len(self.buffer) > 2000:
+      self.flush(lang)
 
   def flush(self, lang):
     text, self.buffer = self.buffer, ""
@@ -157,7 +142,7 @@ class Mouth:
       threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
 
   def _read(self, process):
-    for line in process.stdout:
+    for line in safe.lines(process.stdout, safe.TEXT):
       self.events.put(("mouth", process, json.loads(line)))
     self.events.put(("mouth", process, {"gone": True, "failed": process.wait() > 0}))
 
@@ -246,10 +231,17 @@ class Ear:
 
 def whisper(command, **params):
   with socket.socket(socket.AF_UNIX) as s:
+    end, reply = time.monotonic() + 5, b""
     s.settimeout(5)
     s.connect(str(RUNTIME / "superwhisper/control.sock"))
     s.sendall((json.dumps({"version": 1, "command": command, **params}) + "\n").encode())
-    reply = json.loads(s.makefile().readline())
+    while b"\n" not in reply:
+      s.settimeout(max(0.01, end - time.monotonic()))
+      chunk = s.recv(65536)
+      reply += chunk
+      if not chunk or len(reply) > safe.MOST:
+        raise RuntimeError("superwhisper gave no answer")
+  reply = json.loads(reply.partition(b"\n")[0])
   if reply.get("error"):
     raise RuntimeError(str(reply["error"]))
   return reply
@@ -257,7 +249,7 @@ def whisper(command, **params):
 
 def superwhisper(path):
   """Superwhisper's text for a recording, without it pasting anything, and the language; "" when it heard no words."""
-  done = subprocess.run(["superwhisper", "transcribe", str(path)], capture_output=True, text=True, timeout=30)
+  done = safe.run(["superwhisper", "transcribe", str(path)], 30)
   try:
     job = json.loads(done.stdout)["session_id"]
   except (ValueError, KeyError, TypeError):
@@ -286,7 +278,7 @@ HEX_NO_SPEECH = 4
 
 
 def printed(command, nothing=None):
-  done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+  done = safe.run(command, 120)
   if done.returncode and done.returncode == nothing:
     return ""
   if done.returncode:
@@ -310,155 +302,6 @@ def hex_(path):
 DICTATION = {"superwhisper": superwhisper, "voxtype": voxtype, "hex": hex_}
 
 
-def step_of(name, tool):
-  def base(key):
-    return os.path.basename(str(tool.get(key) or "").rstrip("/"))
-  if name == "Bash":
-    return "run", str(tool.get("description") or tool.get("command") or "")[:80]
-  if name == "Read":
-    return "read", base("file_path")
-  if name == "Write":
-    return "write", base("file_path")
-  if name in ("Edit", "NotebookEdit"):
-    return "edit", base("file_path") or base("notebook_path")
-  if name in ("Glob", "Grep"):
-    return "search", str(tool.get("pattern") or "")[:60]
-  if name == "WebSearch":
-    return "web", str(tool.get("query") or "")[:60]
-  if name == "WebFetch":
-    return "read", str(tool.get("url") or "").split("://")[-1].split("/")[0]
-  if name in ("Task", "Agent"):
-    return "subtask", str(tool.get("description") or "")[:60]
-  return "tool", name[:60]
-
-
-class Claude:
-  """Claude Code over stream-json both ways, as in Omalauncher's ClaudeLink."""
-
-  def __init__(self, events, permissions, folder, resume=None):
-    self.events = events
-    self.folder = folder
-    self.resume = resume
-    self.session = None
-    self.asked = {}
-    self.tools = set()
-    self.process = subprocess.Popen(self.command(permissions, resume), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True, cwd=folder, start_new_session=True)
-    self.errors = []
-    threading.Thread(target=self._read, daemon=True).start()
-    threading.Thread(target=self._read_errors, daemon=True).start()
-    self._send({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})
-
-  @staticmethod
-  def command(permissions, resume=None):
-    # `omarchy agent` starts Claude in auto mode too; what auto mode won't decide comes back as a question.
-    return ["omarchy-agent-account-exec", "claude", "-p", "--input-format", "stream-json", "--output-format",
-            "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", permissions,
-            "--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode,CronCreate,ScheduleWakeup",
-            "--append-system-prompt", PROMPT] + (["--resume", resume] if resume else [])
-
-  def _read(self):
-    for line in self.process.stdout:
-      try:
-        event = json.loads(line)
-      except ValueError:
-        continue
-      if isinstance(event, dict):
-        self.events.put(("agent", self, event))
-    self.process.wait()
-    self.events.put(("gone", self, None))
-
-  def _read_errors(self):
-    for line in self.process.stderr:
-      self.errors = (self.errors + [line.strip()])[-5:]
-
-  def _send(self, message):
-    try:
-      self.process.stdin.write(json.dumps(message) + "\n")
-      self.process.stdin.flush()
-    except (OSError, ValueError):
-      pass
-
-  def prompt(self, text):
-    self._send({"type": "user", "message": {"role": "user", "content": text}})
-
-  def permit(self, permissions):
-    self._send({"type": "control_request", "request_id": f"mode{time.monotonic_ns()}",
-                "request": {"subtype": "set_permission_mode", "mode": permissions}})
-
-  def interrupt(self):
-    self._send({"type": "control_request", "request_id": f"stop{time.monotonic_ns()}", "request": {"subtype": "interrupt"}})
-
-  def answer(self, ask, allow, instead=None):
-    tool = self.asked.pop(ask, None)
-    if tool is None:
-      return
-    if allow:
-      response = {"behavior": "allow", "updatedInput": tool}
-    else:
-      response = {"behavior": "deny", "message": f"The user said no, and said: {instead}" if instead else "The user said no to this."}
-    self._respond({"subtype": "success", "request_id": ask, "response": response})
-
-  def _respond(self, response):
-    self._send({"type": "control_response", "response": response})
-
-  def stop(self):
-    try:
-      os.killpg(self.process.pid, signal.SIGTERM)
-    except OSError:
-      pass
-
-  def read(self, event):
-    """The overlay's events for one of Claude's."""
-    kind, sub = event.get("type"), event.get("parent_tool_use_id") is not None
-    if kind == "system":
-      if event.get("subtype") == "init":
-        self.session = str(event.get("session_id") or "")
-        return [{"event": "turn"}]
-      if event.get("subtype") == "background_tasks_changed":
-        return [{"event": "tasks", "running": len(event.get("tasks") or [])}]
-    elif kind == "stream_event" and not sub:
-      inner = event.get("event") or {}
-      if inner.get("type") == "content_block_delta" and (inner.get("delta") or {}).get("type") == "text_delta":
-        return [{"event": "text", "text": inner["delta"].get("text", "")}]
-      if inner.get("type") == "content_block_start" and (inner.get("content_block") or {}).get("type") == "text":
-        return [{"event": "paragraph"}]
-    elif kind == "assistant":
-      out = []
-      for block in (event.get("message") or {}).get("content") or []:
-        if isinstance(block, dict) and block.get("type") == "tool_use":
-          verb, what = step_of(str(block.get("name")), block.get("input") or {})
-          out.append({"event": "step", "verb": verb, "what": what})
-          self.tools.add(block.get("id"))
-      return out
-    elif kind == "user":
-      content = (event.get("message") or {}).get("content")
-      for block in content if isinstance(content, list) else ():
-        if isinstance(block, dict) and block.get("type") == "tool_result":
-          self.tools.discard(block.get("tool_use_id"))
-    elif kind == "result":
-      self.tools.clear()
-      if self.resume and not self.session:
-        return [{"event": "lost"}]
-      failed = event.get("is_error") and event.get("subtype") != "error_during_execution"
-      return [{"event": "done", "error": str(event.get("result") or event.get("subtype"))[:400] if failed else ""}]
-    elif kind == "control_cancel_request":
-      ask = event.get("request_id")
-      if self.asked.pop(ask, None) is not None:
-        return [{"event": "unask", "id": ask}]
-    elif kind == "control_request":
-      ask, request = event.get("request_id"), event.get("request") or {}
-      if request.get("subtype") != "can_use_tool":
-        self._respond({"subtype": "error", "request_id": ask, "error": "not supported"})
-        return []
-      name, tool = str(request.get("tool_name")), request.get("input") or {}
-      self.asked[ask] = tool
-      verb, what = step_of(name, tool)
-      detail = next((str(tool[k]) for k in ("command", "file_path", "url", "pattern") if tool.get(k)), "")
-      return [{"event": "ask", "id": ask, "verb": verb, "what": what, "detail": detail[:2000]}]
-    return []
-
-
 class Settings:
   ALLOWED = {
     "aloud": lambda v: v in ("always", "spoken"),
@@ -468,23 +311,22 @@ class Settings:
     "permissions": lambda v: v in ("auto", "manual"),
     "folder": lambda v: isinstance(v, str) and os.path.isabs(v),
     "muted": lambda v: type(v) is bool,
+    # Empty follows Omarchy's default.
+    "agent": lambda v: isinstance(v, str) and (not v or v in agents.AGENTS),
+    "dictation": lambda v: isinstance(v, str) and (not v or v in DICTATION),
   }
 
   def __init__(self):
     work = Path.home() / "Work"
-    self.values = {"aloud": "spoken", "text": "always", "voice": 0, "speed": 1, "permissions": "auto", "muted": False,
+    self.values = {"aloud": "spoken", "text": "always", "voice": 0, "speed": 1, "permissions": "auto", "muted": False, "agent": "", "dictation": "",
                    "folder": str(work if work.is_dir() else Path.home())}
-    for key, value in self.saved().items():
+    try:
+      saved = safe.read_object(CONFIG)
+    except (OSError, ValueError):
+      saved = {}
+    for key, value in saved.items():
       if key in self.ALLOWED and self.ALLOWED[key](value):
         self.values[key] = value
-
-  @staticmethod
-  def saved():
-    try:
-      saved = json.loads(CONFIG.read_text())
-    except (OSError, ValueError):
-      return {}
-    return saved if isinstance(saved, dict) else {}
 
   def __getitem__(self, key):
     return self.values[key]
@@ -494,11 +336,18 @@ class Settings:
       return False
     self.values.update(changes)
     # What another version saved stays, and the file may be a link into the user's dotfiles.
-    path = CONFIG.resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = path.with_suffix(".new")
-    new.write_text(json.dumps({**self.saved(), **changes}, ensure_ascii=False, indent=2) + "\n")
-    new.replace(path)
+    try:
+      path = CONFIG.resolve()
+      try:
+        saved = safe.read_object(path)
+      except FileNotFoundError:
+        saved = {}
+      except ValueError:
+        path.replace(path.with_name(path.name + ".broken"))
+        saved = {}
+      safe.write(path, json.dumps({**saved, **changes}, ensure_ascii=False, indent=2) + "\n")
+    except OSError as e:
+      print(f"settings: {e}", file=sys.stderr, flush=True)
     return True
 
   def folder(self):
@@ -509,41 +358,66 @@ class Session:
   """The last conversation, to go on with after a break or a restart of the shell."""
 
   @staticmethod
-  def last(folder):
+  def last(folder, agent):
     try:
-      saved = json.loads(SESSION.read_text())
-      if saved["folder"] == folder and 0 <= time.time() - saved["used"] < RESUME_S:
-        return str(uuid.UUID(saved["id"]))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+      saved = safe.read_object(SESSION)
+      if (saved["folder"], saved["agent"]) == (folder, agent) and 0 <= time.time() - saved["used"] < RESUME_S:
+        # Claude gets it as an argument, which mustn't be read as an option.
+        return saved["id"] if re.match(r"[\w/]", saved["id"]) else None
+    except (OSError, ValueError, KeyError, TypeError):
       pass
     return None
 
   @staticmethod
-  def keep(session, folder):
-    SESSION.parent.mkdir(parents=True, exist_ok=True)
-    SESSION.write_text(json.dumps({"id": session, "folder": folder, "used": time.time()}))
+  def keep(agent):
+    try:
+      safe.write(SESSION, json.dumps({"id": agent.session, "agent": agent.name, "folder": agent.folder, "used": time.time()}))
+    except OSError as e:
+      print(f"session: {e}", file=sys.stderr, flush=True)
 
   @staticmethod
   def drop():
     SESSION.unlink(missing_ok=True)
 
 
+def default(what):
+  try:
+    return safe.run([f"omarchy-default-{what}"], 5).stdout.strip()
+  except (OSError, RuntimeError):
+    return ""
+
+
 def default_dictation():
-  return subprocess.run(["omarchy-default-dictation"], capture_output=True, text=True).stdout.strip()
+  return default("dictation")
 
 
 def default_agent():
-  return subprocess.run(["omarchy-default-agent"], capture_output=True, text=True).stdout.strip()
+  return default("agent")
+
+
+def tidy():
+  """Removes what a shell that ended suddenly left behind."""
+  for name, seconds in (("omaracle-*.wav", 600), ("omaracle-*.md", 24 * 3600)):
+    for path in RUNTIME.glob(name):
+      try:
+        if time.time() - path.lstat().st_mtime > seconds:
+          path.unlink()
+      except OSError:
+        pass
 
 
 class Voice:
   def __init__(self):
-    self.events = queue.Queue()
+    self.events = queue.Queue(1000)
     self.agent = None
     self.busy = False
     self.running = 0
     self.prompted = ""
     self.asks = []
+    # The question that was open when the user began to talk.
+    self.about = None
+    self.locked = False
+    self.file = None
     self.state = "idle"
     self.recorder = None
     self.take = 0
@@ -573,6 +447,17 @@ class Voice:
       self.emit("state", state=state)
 
   def run(self):
+    try:
+      self._run()
+    finally:
+      self.drop_recording()
+      self.mouth.close()
+      if self.file:
+        Path(self.file).unlink(missing_ok=True)
+      if self.agent:
+        self.agent.finish()
+
+  def _run(self):
     self.tell_settings()
     threading.Thread(target=self._commands, daemon=True).start()
     while True:
@@ -580,20 +465,20 @@ class Voice:
       try:
         kind, *rest = self.events.get(timeout=5 if self.busy else 30)
       except queue.Empty:
-        if self.agent and not self.busy and not self.running and self.state == "idle" and time.monotonic() - self.used > IDLE_STOP_S:
+        if self.agent and not self.busy and self.state == "idle" and time.monotonic() - self.used > IDLE_STOP_S and not self.unfinished():
           self.forget(idle=True)
         continue
       self.used = time.monotonic()
       if kind == "quit":
         break
       getattr(self, "on_" + kind)(*rest)
-    self.drop_recording()
-    self.mouth.close()
-    if self.agent:
-      self.agent.stop()
+
+  def unfinished(self):
+    """Whether something that the agent started in the background still runs."""
+    return bool(self.agent and (self.running or self.agent.left_running()))
 
   def watch(self):
-    """Says so when Claude has gone quiet, and ends it only when it ignores a stop too."""
+    """Says so when the agent has gone quiet, and ends it only when it ignores a stop too."""
     if not self.busy or not self.agent or self.asks:
       return
     now = time.monotonic()
@@ -610,10 +495,13 @@ class Voice:
     self.heard, self.told_silent = time.monotonic(), False
 
   def tell_settings(self):
-    self.emit("settings", installed=self.mouth.installed() and not self.speechless, speechless=self.speechless, **self.settings.values)
+    defaults = {"agent": default_agent(), "dictation": default_dictation()}
+    installed = {"agent": [name for name in agents.AGENTS if not agents.trouble(name)], "dictation": [name for name in DICTATION if shutil.which(name)]}
+    name = self.settings["agent"] or defaults["agent"]
+    self.emit("settings", using=name, defaults=defaults, choices=installed, asks=not name or name in agents.ASKS, acts=name in agents.ACTS, installed=self.mouth.installed() and not self.speechless, speechless=self.speechless, **self.settings.values)
 
   def speaks(self):
-    return self.mouth.installed() and not self.speechless and not self.settings["muted"] and (self.aloud or self.settings["aloud"] == "always")
+    return self.mouth.installed() and not self.speechless and not self.locked and not self.settings["muted"] and (self.aloud or self.settings["aloud"] == "always")
 
   def say(self, text, lang):
     self.mouth.say(text, lang)
@@ -658,7 +546,7 @@ class Voice:
         self.emit("quiet")
 
   def _commands(self):
-    for line in sys.stdin:
+    for line in safe.lines(sys.stdin, 4 * safe.TEXT):
       try:
         command = json.loads(line)
       except ValueError:
@@ -701,10 +589,17 @@ class Voice:
       self.take += 1
       if self.busy:
         self.interrupt()
-      if self.running:
+      if self.unfinished():
         self.leave()
       self.hush()
       self.settle()
+    elif do == "lock":
+      self.locked = command.get("locked") is True
+      if self.locked:
+        self.drop_recording()
+        self.take += 1
+        self.hush()
+        self.settle()
     elif do == "hush":
       self.hush()
     elif do == "mute":
@@ -726,7 +621,7 @@ class Voice:
         self.say(str(command.get("text") or ""), str(command.get("lang") or self.lang)[:2])
     elif do == "say" and str(command.get("text") or "").strip():
       self.aloud = command.get("aloud") is True
-      self.said(str(command["text"]).strip())
+      self.said(str(command["text"]).strip()[:safe.TEXT])
     elif do == "answer":
       self.answer(str(command.get("id")), command.get("allow") is True)
     elif do == "new":
@@ -751,9 +646,12 @@ class Voice:
   # ---- listening
 
   def listen(self):
+    if self.locked:
+      return
     self.take += 1
+    self.about = self.asks[0] if self.asks else None
     self.hush()
-    self.dictation = default_dictation()
+    self.dictation = self.settings["dictation"] or default_dictation()
     if self.dictation not in DICTATION or not shutil.which(self.dictation):
       what = "nodictation" if not self.dictation else "missing" if self.dictation in DICTATION else "otherdictation"
       self.emit("error", what=what, detail=self.dictation)
@@ -830,8 +728,10 @@ class Voice:
       threading.Thread(target=self._transcribe, args=(take, sound, DICTATION[self.dictation]), daemon=True).start()
 
   def _transcribe(self, take, sound, transcribe):
-    handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".wav", dir=RUNTIME)
+    path = None
     try:
+      handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".wav", dir=RUNTIME)
+      self.file = path
       with os.fdopen(handle, "wb") as file, wave.open(file, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
@@ -841,7 +741,8 @@ class Voice:
     except Exception as e:
       self.events.put(("transcribed", take, "", "", str(e)))
     finally:
-      os.unlink(path)
+      if path:
+        Path(path).unlink(missing_ok=True)
 
   def on_transcribed(self, take, text, lang, error):
     if take != self.take:
@@ -854,13 +755,19 @@ class Voice:
       self.settle()
     else:
       self.aloud, self.lang = True, lang[:2] or self.lang
-      self.said(text)
+      self.said(text[:safe.TEXT], self.about)
 
   # ---- the agent
 
-  def said(self, text):
+  def said(self, text, about=...):
     answer = verdict(text)
-    if self.asks:
+    asked = self.asks and about in (..., self.asks[0])
+    if self.asks and not asked and answer:
+      # The question came after they began to talk, so this is no yes to it.
+      self.emit("error", what="late", detail="")
+      self.settle()
+      return
+    if asked:
       ask = self.asks[0]
       if answer is not None:
         self.answer(ask, answer)
@@ -873,35 +780,51 @@ class Voice:
       self.settle()
       return
     self.emit("you", text=text)
-    agent = default_agent()
-    if agent != "claude":
-      self.hand_over(agent, text)
-      return
-    folder = self.settings.folder()
-    if self.agent and not self.busy and self.agent.folder != folder:
-      self.leave()
+    if not self.agent or not self.busy:
+      name, folder = self.settings["agent"] or default_agent(), self.settings.folder()
+      trouble = agents.trouble(name) if name else "noagent"
+      if self.agent and (trouble or (self.agent.name, self.agent.folder, self.agent.permissions) != (name, folder, self.settings["permissions"])):
+        self.leave()
+      if trouble:
+        self.hand_over(name, text, trouble)
+        return
     self.prompted = text
-    if self.agent or self.start(folder, Session.last(folder)):
+    if self.agent or self.start(name, folder, Session.last(folder, name)):
       self.busy = True
       self.stirred()
       self.agent.prompt(text)
     self.settle()
 
-  def start(self, folder, resume=None):
+  def start(self, name, folder, resume=None):
     try:
-      self.agent = Claude(self.events, self.settings["permissions"], folder, resume)
-      return True
+      self.agent = agents.start(name, self.events, self.settings["permissions"], folder, resume)
     except OSError as e:
       self.emit("error", what="agent", detail=str(e))
       return False
+    if not self.agent:
+      self.hand_over(name, self.prompted, "nomodel")
+    return bool(self.agent)
 
-  def hand_over(self, agent, text):
-    if not agent:
-      self.emit("error", what="noagent", detail="")
+  def hand_over(self, name, text, trouble):
+    """To a terminal, where `omarchy agent` can install or start what's missing, but asks for no permission."""
+    if trouble == "noagent" or self.settings["permissions"] == "manual":
+      self.emit("error", what=trouble, detail=name)
     else:
-      subprocess.Popen(["omarchy-agent-prompt", text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, start_new_session=True)
-      self.emit("terminal", agent=agent)
+      if self.aloud:
+        text += "\n\n(I said this aloud, so words may have been misheard.)"
+      # Arguments can be read by every user of the computer, so the words go into a file.
+      tidy()
+      try:
+        handle, path = tempfile.mkstemp(prefix="omaracle-", suffix=".md", dir=RUNTIME)
+        with open(handle, "w") as file:
+          file.write(text + "\n")
+        command = ["omarchy-agent", "--agent", name, "--prompt"] if self.settings["agent"] else ["omarchy-agent-prompt"]
+        subprocess.Popen([*command, f"Read {path}: it holds what I just said to you. Do or answer that."],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         cwd=self.settings.folder())
+        self.emit("terminal", agent=name)
+      except OSError as e:
+        self.emit("error", what="agent", detail=str(e))
     self.settle()
 
   def interrupt(self):
@@ -926,13 +849,24 @@ class Voice:
     if agent is not self.agent:
       return
     self.stirred()
-    for out in agent.read(event):
+    try:
+      read = agent.read(event)
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+      # A message in a shape that isn't known. What it asked for stays undone.
+      print(f"{agent.name}: {type(e).__name__}", file=sys.stderr, flush=True)
+      return
+    for out in read:
       if out["event"] == "lost":
         self.leave()
         Session.drop()
-        if self.start(agent.folder):
+        if self.start(agent.name, agent.folder):
           self.busy = True
           self.agent.prompt(self.prompted)
+        self.settle()
+        return
+      if out["event"] == "failed":
+        self.leave()
+        self.emit("error", what="agent", detail=out["error"][:400])
         self.settle()
         return
       if out["event"] == "tasks":
@@ -941,9 +875,8 @@ class Voice:
       if out["event"] == "turn":
         # Also one that Claude starts by itself, when something in the background is done.
         self.busy = True
-        Session.keep(agent.session, agent.folder)
-        if self.state not in ("listening", "transcribing"):
-          self.settle()
+        if agent.session:
+          Session.keep(agent)
         continue
       if out["event"] == "ask":
         self.asks.append(out["id"])
@@ -954,7 +887,7 @@ class Voice:
         self.asks = []
         self.stopping = None
         if agent.session:
-          Session.keep(agent.session, agent.folder)
+          Session.keep(agent)
       if self.speaks() and self.state not in ("listening", "transcribing"):
         if out["event"] == "text":
           self.mouth.feed(out["text"], self.lang)
@@ -969,8 +902,8 @@ class Voice:
       if event == "done" and self.speechless and not self.told_speechless:
         self.told_speechless = True
         self.emit("error", what="speech", detail="")
-      if self.state not in ("listening", "transcribing"):
-        self.settle()
+    if self.state not in ("listening", "transcribing"):
+      self.settle()
 
   def on_gone(self, agent, _):
     if agent is not self.agent:
@@ -987,6 +920,7 @@ class Voice:
 if __name__ == "__main__":
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
   missing = [p for p in ("pw-record",) if not shutil.which(p)]
+  tidy()
   voice = Voice()
   for program in missing:
     voice.emit("error", what="missing", detail=program)

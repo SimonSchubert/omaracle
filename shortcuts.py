@@ -10,10 +10,12 @@ A modifier by itself is held to talk; other keys can be tapped too. Prints one J
 import json
 import os
 import re
-import subprocess
+import stat
 import sys
 import time
 from pathlib import Path
+
+import safe
 
 BINDINGS = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr/bindings.lua"
 MODIFIERS = {"SHIFT": 1, "CTRL": 4, "ALT": 8, "SUPER": 64}
@@ -108,7 +110,7 @@ def taken(binds, keys, line):
 
 
 def hyprctl(*args):
-  return subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=10).stdout
+  return safe.run(["hyprctl", *args], 10).stdout
 
 
 def live():
@@ -118,20 +120,20 @@ def live():
     raise Refused("failed", "hyprctl")
 
 
-def write(text):
-  # The file may be a link into the user's dotfiles.
+def write(text, before):
+  """Replaces the file if it still says what it did before."""
+  # It may be a link into the user's dotfiles.
   path = BINDINGS.resolve()
-  new = path.with_name(path.name + ".omaracle-new")
-  new.write_text(text)
-  new.chmod(path.stat().st_mode & 0o777)
-  new.replace(path)
+  if safe.read(path) != before:
+    raise Refused("failed", "bindings.lua was changed at the same time")
+  safe.write(path, text, stat.S_IMODE(path.stat().st_mode))
   hyprctl("reload")
 
 
 def change(keys):
   if keys and not KEYS.fullmatch(keys):
     raise Refused("unusable")
-  before = BINDINGS.read_text()
+  before = safe.read(BINDINGS)
   after = changed(before, keys)
   if after == before:
     return
@@ -141,21 +143,25 @@ def change(keys):
     if other:
       raise Refused("taken", other)
   errors = hyprctl("configerrors").strip()
-  write(after)
-  deadline = time.monotonic() + 3
-  while True:
-    new_errors = hyprctl("configerrors").strip()
-    bound = not keys or any(same(bind, keys) for bind in live())
-    if bound and new_errors in ("", errors):
-      return
-    if time.monotonic() > deadline or new_errors not in ("", errors):
-      write(before)
-      raise Refused("failed", new_errors.splitlines()[0][:200] if new_errors not in ("", errors) else "")
-    time.sleep(0.1)
+  try:
+    write(after, before)
+    deadline = time.monotonic() + 3
+    while True:
+      new_errors = hyprctl("configerrors").strip()
+      bound = not keys or any(same(bind, keys) for bind in live())
+      if bound and new_errors in ("", errors):
+        return
+      if time.monotonic() > deadline or new_errors not in ("", errors):
+        raise Refused("failed", new_errors.splitlines()[0][:200] if new_errors not in ("", errors) else "")
+      time.sleep(0.1)
+  except (OSError, RuntimeError, Refused):
+    if safe.read(BINDINGS) == after:
+      write(before, after)
+    raise
 
 
 def show():
-  lines = BINDINGS.read_text().splitlines()
+  lines = safe.read(BINDINGS).splitlines()
   try:
     return {"keys": ", ".join(label(LINE.match(lines[i])[3]) for i in find(lines))}
   except Refused:
@@ -173,11 +179,11 @@ def main(args):
       sys.exit(__doc__)
   except Refused as refused:
     result = {"error": refused.why, "detail": refused.detail}
-  except (OSError, subprocess.SubprocessError) as error:
+  except (OSError, ValueError, RuntimeError) as error:
     result = {"error": "failed", "detail": str(error)}
   try:
     result.update(show())
-  except OSError as error:
+  except (OSError, ValueError) as error:
     result = {"error": "failed", "detail": str(error)}
   print(json.dumps(result, ensure_ascii=False))
   return 1 if "error" in result else 0

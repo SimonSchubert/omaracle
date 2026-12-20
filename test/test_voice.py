@@ -1,22 +1,31 @@
 import json
 import math
+import os
 import queue
+import re
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import agents
+import safe
 import shortcuts
 import speaker
 import voice
 
 
 def agent():
-  it = voice.Claude.__new__(voice.Claude)
+  it = agents.Claude.__new__(agents.Claude)
   it.asked, it.tools, it.sent, it.resume, it.session = {}, set(), [], None, None
+  it.name, it.folder, it.permissions = "claude", "/work", "auto"
   it._send = it.sent.append
   return it
 
@@ -119,6 +128,189 @@ class ClaudeEvents(unittest.TestCase):
     self.assertEqual(agent().read({"type": "result", "is_error": True, "result": "no login"}), [{"event": "done", "error": "no login"}])
 
 
+def link(kind, **more):
+  """An agent without its process."""
+  it, sent = None, []
+  with mock.patch.object(agents.subprocess, "Popen"), mock.patch.object(agents.threading, "Thread"), \
+       mock.patch.object(kind, "_send", lambda self, message: sent.append(message)):
+    it = kind(more.pop("name", "x"), None, more.pop("permissions", "auto"), "/work", more.pop("resume", None), **more)
+  it._send, it.sent_, it._programs = sent.append, sent, lambda: set()
+  return it
+
+
+class AcpEvents(unittest.TestCase):
+  def ready(self, *prompts, **more):
+    it = link(agents.Acp, serve=["x"], **more)
+    for text in prompts:
+      it.prompt(text)
+    it.read({"id": 1, "result": {"agentCapabilities": {"loadSession": True}}})
+    self.began = it.read({"id": 2, "result": {"sessionId": "s"}})
+    return it
+
+  def update(self, it, **update):
+    return it.read({"method": "session/update", "params": {"update": update}})
+
+  def test_requests_wait_for_the_agent_and_for_each_other(self):
+    it = self.ready("one", "two")
+    self.assertEqual(self.began, [{"event": "turn"}])
+    asked = [m for m in it.sent_ if m["method"] == "session/prompt"]
+    self.assertEqual(len(asked), 1)
+    self.assertTrue(asked[0]["params"]["prompt"][0]["text"].endswith("\n\none"))
+    self.assertEqual(it.read({"id": 3, "result": {"stopReason": "end_turn"}}), [{"event": "done", "error": ""}, {"event": "turn"}])
+    self.assertEqual(it.sent_[-1]["params"]["prompt"][0]["text"], "two")
+
+  def test_stopped_before_it_is_ready(self):
+    it = link(agents.Acp, serve=["x"])
+    it.prompt("one")
+    it.interrupt()
+    it.read({"id": 1, "result": {}})
+    self.assertEqual(it.read({"id": 2, "result": {"sessionId": "s"}}), [{"event": "done", "error": ""}])
+
+  def ask(self, it, *kinds):
+    self.update(it, sessionUpdate="tool_call", toolCallId="t", title="sh", kind="execute", rawInput={"command": "rm x", "description": "Remove x"})
+    return it.read({"id": 0, "method": "session/request_permission", "params": {"toolCall": {"toolCallId": "t", "rawInput": {}},
+                    "options": [{"optionId": kind + "!", "kind": kind} for kind in kinds]}})
+
+  def test_a_question_shows_what_an_earlier_message_said(self):
+    it = self.ready("one")
+    self.assertEqual(self.ask(it, "allow_always", "allow_once"), [{"event": "ask", "id": "p0", "verb": "run", "what": "Remove x", "detail": "rm x"}])
+    it.answer("p0", True)
+    self.assertEqual(it.sent_[-1]["result"], {"outcome": {"outcome": "selected", "optionId": "allow_once!"}})
+
+  def test_a_no_without_such_an_option_is_still_no(self):
+    it = self.ready("one")
+    self.ask(it, "allow_once")
+    it.answer("p0", False, "use the trash")
+    self.assertEqual(it.sent_[-1]["result"], {"outcome": {"outcome": "cancelled"}})
+    it.read({"id": 3, "result": {"stopReason": "cancelled"}})
+    self.assertIn("use the trash", it.sent_[-1]["params"]["prompt"][0]["text"])
+
+  def test_a_yes_is_never_for_always(self):
+    it = self.ready("one")
+    self.ask(it, "allow_always")
+    it.answer("p0", True)
+    self.assertEqual(it.sent_[-1]["result"], {"outcome": {"outcome": "cancelled"}})
+
+  def test_what_is_too_long_to_show_is_refused(self):
+    it = self.ready("one")
+    out = it.read({"id": 0, "method": "session/request_permission", "params": {"options": [{"optionId": "n", "kind": "reject_once"}],
+                   "toolCall": {"toolCallId": "t", "kind": "execute", "rawInput": {"command": "x" * (safe.TEXT + 1)}}}})
+    self.assertEqual(out, [])
+    self.assertEqual(it.sent_[-1]["result"], {"outcome": {"outcome": "selected", "optionId": "n"}})
+
+  def test_the_old_conversation_is_not_read_again_and_can_be_gone(self):
+    it = link(agents.Acp, serve=["x"], resume="old")
+    it.prompt("one")
+    it.read({"id": 1, "result": {"agentCapabilities": {"loadSession": True}}})
+    self.assertEqual(it.sent_[-1]["method"], "session/load")
+    self.assertEqual(self.update(it, sessionUpdate="agent_message_chunk", content={"type": "text", "text": "old"}), [])
+    self.assertEqual(it.read({"id": 2, "error": {"code": 1, "message": "gone"}}), [{"event": "lost"}])
+
+  def test_no_login_says_why(self):
+    it = link(agents.Acp, serve=["x"])
+    it.read({"id": 1, "result": {}})
+    self.assertEqual(it.read({"id": 2, "error": {"code": -32000, "message": "Authentication required"}}), [{"event": "failed", "error": "Authentication required"}])
+
+  def test_only_finished_background_work_begins_a_turn(self):
+    it = self.ready("one")
+    it.read({"id": 3, "result": {"stopReason": "end_turn"}})
+    late = dict(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Hi."})
+    self.assertEqual(self.update(it, **late), [])
+    def tasks(status):
+      return it.read({"method": "_x.ai/session_notification", "params": {"update": {"sessionUpdate": "background_tasks", "tasks": [{"status": status}]}}})
+    self.assertEqual(tasks("running"), [{"event": "tasks", "running": 1}])
+    self.assertEqual(it.left_running(), 1)
+    self.assertEqual(tasks("completed"), [{"event": "tasks", "running": 0}])
+    self.assertEqual([e["event"] for e in self.update(it, **late)], ["turn", "paragraph", "text"])
+    it.prompt("two")
+    self.assertEqual(it.waiting, ["two"])
+    self.assertEqual([e["event"] for e in it.read({"method": "_x.ai/session_notification", "params": {"update": {"sessionUpdate": "turn_completed"}}})], ["done", "turn"])
+
+  def test_steps(self):
+    for call, step in (({"kind": "read", "title": "Read `/a/b.txt`", "locations": [{"path": "/a/b.txt"}]}, ("read", "b.txt")),
+                       ({"kind": "delete", "rawInput": {"path": "/a/b"}}, ("delete", "b")),
+                       ({"kind": "edit", "content": [{"type": "diff", "path": "/a/c"}]}, ("edit", "c")),
+                       ({"kind": "execute", "title": "$ ls"}, ("run", "ls")),
+                       ({"kind": "fetch", "rawInput": {"url": "https://a.b/c"}}, ("read", "a.b")),
+                       ({"title": "todo"}, ("tool", "todo")), ({}, ("tool", "a tool"))):
+      self.assertEqual(agents.acp_step(call), step)
+
+  def test_opencode_asks_only_when_told_to(self):
+    config = {mode: json.loads(link(agents.Acp, serve=["x"], config="C").environment(mode)["C"]) for mode in ("auto", "manual")}
+    self.assertNotIn("permission", config["auto"])
+    self.assertEqual(next(iter(config["manual"]["permission"].items())), ("*", "ask"))
+
+  def test_grok_asks_by_a_hook_when_told_to(self):
+    # Its rules, and Claude's bypassPermissions, allow everything whatever the mode is. A hook's ask goes before them.
+    manual, auto = agents.grok("manual"), agents.grok("auto")
+    self.assertNotIn("--plugin-dir", auto)
+    folder = Path(manual[manual.index("--plugin-dir") + 1])
+    hook = json.loads((folder / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"][0]
+    self.assertTrue(hook["hooks"][0]["failClosed"])
+    self.assertIn('"ask"', hook["hooks"][0]["command"])
+    self.assertEqual(json.loads((folder / "plugin.json").read_text())["name"], "omaracle")
+    reads = re.compile(hook["matcher"])
+    self.assertEqual([t for t in ("write", "edit", "run_terminal_command", "delete", "read_file", "grep") if reads.search(t)],
+                     ["write", "edit", "run_terminal_command", "delete"])
+
+
+class CodexEvents(unittest.TestCase):
+  def ready(self, **more):
+    it = link(agents.Codex, **more)
+    it.prompt("one")
+    it.read({"id": 1, "result": {}})
+    it.read({"id": 2, "result": {"thread": {"id": "t"}}})
+    return it
+
+  def test_who_is_asked(self):
+    for mode, policy, reviewer in (("auto", "on-request", "auto_review"), ("manual", "untrusted", "user")):
+      params = next(m["params"] for m in self.ready(permissions=mode).sent_ if m["method"] == "thread/start")
+      self.assertEqual((params["approvalPolicy"], params["approvalsReviewer"], params["sandbox"]), (policy, reviewer, "workspace-write"))
+
+  def test_a_stop_before_the_turn_has_a_name(self):
+    it = self.ready()
+    it.interrupt()
+    self.assertNotEqual(it.sent_[-1]["method"], "turn/interrupt")
+    it.read({"id": 3, "result": {"turn": {"id": "u"}}})
+    self.assertEqual(it.sent_[-1]["params"], {"threadId": "t", "turnId": "u"})
+
+  def test_a_deletion_is_called_one(self):
+    it = self.ready()
+    it.read({"method": "item/started", "params": {"item": {"id": "i", "type": "fileChange", "changes": [{"path": "/a/b.txt", "kind": {"type": "delete"}}]}}})
+    ask = it.read({"method": "item/fileChange/requestApproval", "id": 7, "params": {"itemId": "i"}})
+    self.assertEqual((ask[0]["verb"], ask[0]["what"]), ("delete", "b.txt"))
+    it.answer(ask[0]["id"], False)
+    self.assertEqual(it.sent_[-1], {"id": 7, "result": {"decision": "decline"}})
+
+  def test_a_question_shows_every_file(self):
+    it = self.ready()
+    it.read({"method": "item/started", "params": {"item": {"id": "i", "type": "fileChange", "changes": [
+      {"path": "/a/b", "kind": {"type": "update"}}, {"path": "/a/c", "kind": {"type": "delete"}}]}}})
+    ask, = it.read({"method": "item/fileChange/requestApproval", "id": 7, "params": {"itemId": "i"}})
+    self.assertEqual((ask["what"], ask["detail"]), ("b +1", "edit /a/b\ndelete /a/c"))
+
+  def test_the_shell_around_a_command_is_left_out(self):
+    self.assertEqual(agents.Codex.unwrap("/bin/bash -lc 'ls -la'"), "ls -la")
+    self.assertEqual(agents.Codex.unwrap("ls 'a b'"), "ls 'a b'")
+
+
+class PiEvents(unittest.TestCase):
+  def test_nothing_is_done_when_it_cannot_ask(self):
+    for loaded, event in ((False, "failed"), (True, "turn")):
+      it = link(agents.Pi, permissions="manual")
+      it.prompt("one")
+      if loaded:
+        it.read({"type": "extension_ui_request", "id": "a", "method": "setStatus", "statusKey": "omaracle"})
+      out = it.read({"type": "response", "id": "v1", "success": True, "data": {"sessionFile": "/f"}})
+      self.assertEqual(out[0]["event"], event)
+      self.assertEqual(any(m["type"] == "prompt" for m in it.sent_), loaded)
+
+  def test_dialogs_of_other_extensions_do_not_hang(self):
+    it = link(agents.Pi)
+    it.read({"type": "extension_ui_request", "id": "a", "method": "confirm", "title": "Sure?"})
+    self.assertEqual(it.sent_[-1], {"type": "extension_ui_response", "id": "a", "cancelled": True})
+
+
 class Conversation(unittest.TestCase):
   def setUp(self):
     folder = tempfile.TemporaryDirectory()
@@ -132,7 +324,9 @@ class Conversation(unittest.TestCase):
     self.voice = voice.Voice()
     self.out = []
     self.voice.emit = lambda event, **f: self.out.append((event, f))
-    self.voice.agent = mock.Mock(spec=voice.Claude, session=None, folder="/")
+    self.voice.agent = mock.Mock(spec=agents.Claude, session=None, name="claude", folder="/", permissions="auto")
+    self.voice.agent.name = "claude"
+    self.voice.agent.left_running.return_value = 0
     self.voice.mouth = mock.Mock(spec=voice.Mouth, busy=False)
 
   def test_words_that_are_no_answer_refuse_and_are_passed_on(self):
@@ -140,17 +334,50 @@ class Conversation(unittest.TestCase):
     self.voice.said("put it in Downloads")
     self.voice.agent.answer.assert_called_once_with("r", False, "put it in Downloads")
 
+  def test_a_waiting_request_follows_without_a_pause(self):
+    self.voice.busy, self.voice.state = True, "working"
+    self.voice.agent.read = lambda event: [{"event": "done", "error": ""}, {"event": "turn"}]
+    self.voice.on_agent(self.voice.agent, {})
+    self.assertEqual((self.voice.busy, [event for event, _ in self.out]), (True, ["done"]))
+
   def test_stop_interrupts_a_task(self):
     self.voice.busy = True
     self.voice.said("Stop.")
     self.voice.agent.interrupt.assert_called_once()
     self.voice.agent.prompt.assert_not_called()
 
-  def test_other_agents_open_in_the_terminal(self):
-    with mock.patch.object(voice, "default_agent", return_value="codex"), mock.patch.object(voice.subprocess, "Popen") as popen:
+  def test_agents_without_a_link_open_in_the_terminal(self):
+    folder = str(voice.CONFIG.parent.parent)
+    self.voice.settings.put(folder=folder)
+    with tempfile.TemporaryDirectory() as runtime, mock.patch.object(voice, "RUNTIME", Path(runtime)), \
+         mock.patch.object(voice, "default_agent", return_value="amp"), mock.patch.object(voice.subprocess, "Popen") as popen:
       self.voice.said("--help; rm x")
-    self.assertEqual(popen.call_args[0][0], ["omarchy-agent-prompt", "--help; rm x"])
-    self.assertIn(("terminal", {"agent": "codex"}), self.out)
+      file, = Path(runtime).iterdir()
+      self.assertEqual(file.read_text(), "--help; rm x\n")
+      self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+      command, prompt = popen.call_args[0][0]
+      self.assertEqual(command, "omarchy-agent-prompt")
+      self.assertIn(str(file), prompt)
+      self.assertNotIn("rm x", prompt)
+      self.assertEqual(popen.call_args[1]["cwd"], folder)
+      self.assertIn(("terminal", {"agent": "amp"}), self.out)
+      self.voice.aloud = True
+      self.voice.said("hello")
+      self.assertTrue(any("misheard" in f.read_text() for f in Path(runtime).iterdir()))
+
+  def test_the_terminal_is_no_way_around_asking(self):
+    self.voice.settings.put(permissions="manual")
+    for name, there, what in (("amp", True, "cantask"), ("codex", False, "missing"), ("", True, "noagent")):
+      with mock.patch.object(voice, "default_agent", return_value=name), mock.patch.object(voice.subprocess, "Popen") as popen, \
+           mock.patch.object(agents.shutil, "which", return_value="/x" if there else None):
+        self.voice.said("hello")
+      popen.assert_not_called()
+      self.assertEqual(self.errors()[-1], what)
+
+  def test_a_message_in_an_unknown_shape_is_skipped(self):
+    self.voice.agent.read = mock.Mock(side_effect=AttributeError)
+    self.voice.on_agent(self.voice.agent, {})
+    self.assertEqual(self.errors(), [])
 
   def test_a_tap_listens_until_silence_and_a_hold_until_release(self):
     self.voice.listen = lambda: self.voice.become("listening")
@@ -184,6 +411,58 @@ class Conversation(unittest.TestCase):
     agent.interrupt.assert_called_once()
     agent.stop.assert_not_called()
     self.assertIs(self.voice.agent, agent)
+
+  def spoken(self, text):
+    self.voice.state = "transcribing"
+    self.voice.on_transcribed(self.voice.take, text, "en", None)
+
+  def listen(self):
+    with mock.patch.object(voice, "default_dictation", return_value=""):
+      self.voice.listen()
+
+  def test_a_yes_counts_only_for_the_question_that_was_open(self):
+    agent, self.voice.busy = self.voice.agent, True
+    self.voice.asks = ["first"]
+    self.listen()
+    self.voice.asks = ["second"]
+    self.spoken("yes")
+    agent.answer.assert_not_called()
+    agent.prompt.assert_not_called()
+    self.assertIn("late", self.errors())
+    self.voice.asks = []
+    self.listen()
+    self.voice.asks = ["second"]
+    self.spoken("yes")
+    agent.answer.assert_not_called()
+    self.listen()
+    self.spoken("yes")
+    agent.answer.assert_called_once_with("second", True, None)
+
+  def test_a_late_stop_still_stops(self):
+    agent, self.voice.busy = self.voice.agent, True
+    self.listen()
+    self.voice.asks = ["second"]
+    self.spoken("stop")
+    agent.answer.assert_called_once_with("second", False, None)
+    agent.interrupt.assert_called_once()
+
+  def test_a_locked_screen_hears_and_says_nothing(self):
+    self.voice.aloud = True
+    self.assertTrue(self.voice.speaks())
+    self.voice.state, self.voice.recorder, take = "listening", mock.Mock(), self.voice.take
+    recorder = self.voice.recorder
+    self.voice.on_command({"do": "lock", "locked": True})
+    recorder.terminate.assert_called_once()
+    self.voice.on_recorded(take, b"\0" * 100, True)
+    self.assertFalse(self.voice.speaks())
+    self.voice.on_command({"do": "press"})
+    self.assertEqual(self.voice.state, "idle")
+    self.voice.state, take = "transcribing", self.voice.take
+    self.voice.on_command({"do": "lock", "locked": True})
+    self.voice.on_transcribed(take, "hello", "en", None)
+    self.voice.agent.prompt.assert_not_called()
+    self.voice.on_command({"do": "lock", "locked": False})
+    self.assertTrue(self.voice.speaks())
 
   def test_a_dropped_recording_is_never_sent(self):
     self.voice.state, self.voice.recorder, take = "listening", mock.Mock(), self.voice.take
@@ -229,7 +508,8 @@ class Conversation(unittest.TestCase):
   def events(self, *events):
     """Claude's own events, read by a real Claude without its process."""
     it = agent()
-    it.resume, it.session, it.folder, it.stop, it.interrupt = None, None, "/work", mock.Mock(), mock.Mock()
+    it.resume, it.session, it.folder = None, None, "/work"
+    it.stop, it.finish, it.interrupt = mock.Mock(), mock.Mock(), mock.Mock()
     self.voice.agent = it
     for event in events:
       self.voice.on_agent(it, event)
@@ -263,33 +543,34 @@ class Conversation(unittest.TestCase):
     self.events(self.TURN, {**self.TASK, "tasks": []}, self.DONE)
     self.idle()
     self.assertIn(("forgotten", {"idle": True}), self.out)
-    self.assertEqual(voice.Session.last("/work"), self.ID)
+    self.assertEqual(voice.Session.last("/work", "claude"), self.ID)
 
   def test_dropping_the_orb_ends_the_background_but_not_the_conversation(self):
     it = self.events(self.TURN, self.TASK, self.DONE)
     self.voice.on_command({"do": "end"})
     it.stop.assert_called_once()
-    self.assertEqual(voice.Session.last("/work"), self.ID)
+    self.assertEqual(voice.Session.last("/work", "claude"), self.ID)
 
   def test_a_conversation_goes_on_until_a_new_one_or_too_late(self):
     self.events(self.TURN, self.DONE)
-    self.assertIsNone(voice.Session.last("/other"))
+    self.assertIsNone(voice.Session.last("/other", "claude"))
+    self.assertIsNone(voice.Session.last("/work", "codex"))
     with mock.patch.object(voice.time, "time", return_value=voice.time.time() + voice.RESUME_S + 1):
-      self.assertIsNone(voice.Session.last("/work"))
+      self.assertIsNone(voice.Session.last("/work", "claude"))
     self.voice.on_command({"do": "new"})
-    self.assertIsNone(voice.Session.last("/work"))
-    for broken in ("{", "[]", "null", '{"id": "--x", "folder": "/work", "used": 0}'):
+    self.assertIsNone(voice.Session.last("/work", "claude"))
+    for broken in ("{", "[]", "null", '{"id": "--x", "folder": "/work", "agent": "claude", "used": 0}'):
       voice.SESSION.write_text(broken)
-      self.assertIsNone(voice.Session.last("/work"))
+      self.assertIsNone(voice.Session.last("/work", "claude"))
 
   def test_a_lost_conversation_starts_a_new_one_with_the_same_words(self):
-    voice.Session.keep(self.ID, "/work")
-    it = self.events()
+    it = self.events(self.TURN)
+    it.session = None
     it.resume, self.voice.busy, self.voice.prompted = self.ID, True, "hello"
-    with mock.patch.object(voice, "Claude") as claude:
+    with mock.patch.object(agents, "start") as start:
       self.voice.on_agent(it, {"type": "result", "subtype": "error_during_execution", "is_error": True})
-    claude.assert_called_once_with(self.voice.events, "auto", "/work", None)
-    claude.return_value.prompt.assert_called_once_with("hello")
+    start.assert_called_once_with("claude", self.voice.events, "auto", "/work", None)
+    start.return_value.prompt.assert_called_once_with("hello")
     self.assertEqual(self.voice.state, "working")
     self.assertNotIn("done", [event for event, _ in self.out])
 
@@ -311,6 +592,19 @@ class Conversation(unittest.TestCase):
       voice.CONFIG.write_text(text)
       self.assertEqual(voice.Settings()["voice"], 0)
     self.assertTrue(voice.Settings()["muted"])
+
+  def test_a_settings_file_that_cannot_be_read_is_kept(self):
+    voice.CONFIG.parent.mkdir(parents=True)
+    voice.CONFIG.write_text('{"voice": 3,')
+    self.put("speed", 1.5)
+    self.assertEqual(voice.CONFIG.with_name("settings.json.broken").read_text(), '{"voice": 3,')
+    self.assertEqual(json.loads(voice.CONFIG.read_text()), {"speed": 1.5})
+
+  def test_a_full_disk_ends_nothing(self):
+    with mock.patch.object(safe, "write", side_effect=OSError("full")), mock.patch.object(sys, "stderr"):
+      self.put("speed", 1.5)
+      voice.Session.keep(SimpleNamespace(session=self.ID, name="claude", folder="/work"))
+    self.assertEqual(self.voice.settings["speed"], 1.5)
 
   def test_what_another_version_saved_stays(self):
     real = voice.CONFIG.parent / "dotfile"
@@ -359,7 +653,7 @@ class Conversation(unittest.TestCase):
     self.later(voice.STOP_S + 1)
     it.stop.assert_called_once()
     self.assertEqual((self.errors(), self.voice.state), (["stuck"], "idle"))
-    self.assertEqual(voice.Session.last("/work"), self.ID)
+    self.assertEqual(voice.Session.last("/work", "claude"), self.ID)
 
   def test_an_agent_that_stops_is_left_running(self):
     it = self.events(self.TURN)
@@ -407,14 +701,52 @@ class Conversation(unittest.TestCase):
     old, new = self.voice.agent, str(voice.CONFIG.parent)
     self.put("folder", new)
     old.folder = "/elsewhere"
-    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(voice, "Claude") as claude:
+    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(agents, "start") as start:
       self.voice.busy = True
       self.voice.said("and this too")
       old.stop.assert_not_called()
       self.voice.busy = False
       self.voice.said("hello")
       old.stop.assert_called_once()
-      claude.assert_called_once_with(self.voice.events, "auto", new, None)
+      start.assert_called_once_with("claude", self.voice.events, "auto", new, None)
+
+  def test_a_chosen_agent_and_dictation_app_go_before_the_defaults(self):
+    self.put("agent", "codex")
+    self.put("dictation", "voxtype")
+    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(voice, "default_dictation", return_value="hex"), \
+         mock.patch.object(agents, "trouble", return_value=""), mock.patch.object(agents, "start") as start, \
+         mock.patch.object(voice.shutil, "which", return_value=None):
+      for chosen in ("codex", ""):
+        self.put("agent", chosen)
+        self.voice.busy = False
+        self.voice.said("hello")
+        self.assertEqual(start.call_args[0][0], chosen or "claude")
+      for chosen in ("voxtype", ""):
+        self.put("dictation", chosen)
+        self.voice.listen()
+        self.assertEqual(self.voice.dictation, chosen or "hex")
+
+  def test_unknown_agents_and_dictation_apps_are_not_saved(self):
+    for key in ("agent", "dictation"):
+      for value in ("nope", None, ["claude"]):
+        self.put(key, value)
+        self.assertEqual(self.voice.settings[key], "")
+
+  def test_the_settings_tell_the_choice_the_default_and_what_is_installed(self):
+    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(voice, "default_dictation", return_value="hex"), \
+         mock.patch.object(voice.shutil, "which", side_effect=lambda name: name if name in ("codex", "claude", "hex") else None):
+      self.put("agent", "codex")
+    told = [f for event, f in self.out if event == "settings"][-1]
+    self.assertEqual((told["agent"], told["using"], told["dictation"]), ("codex", "codex", ""))
+    self.assertEqual(told["defaults"], {"agent": "claude", "dictation": "hex"})
+    self.assertEqual(told["choices"], {"agent": ["claude", "codex"], "dictation": ["hex"]})
+
+  def test_a_chosen_agent_is_also_the_one_in_the_terminal(self):
+    self.put("agent", "codex")
+    with tempfile.TemporaryDirectory() as runtime, mock.patch.object(voice, "RUNTIME", Path(runtime)), \
+         mock.patch.object(agents, "trouble", return_value="missing"), mock.patch.object(voice.subprocess, "Popen") as popen:
+      self.voice.said("hello")
+    self.assertEqual(popen.call_args[0][0][:4], ["omarchy-agent", "--agent", "codex", "--prompt"])
 
   def test_dictation_that_cannot_be_used_says_why(self):
     for name, installed, what in (("", True, "nodictation"), ("voxtype", False, "missing"), ("other", True, "otherdictation")):
@@ -426,9 +758,107 @@ class Conversation(unittest.TestCase):
       self.assertEqual(self.voice.state, "idle")
 
 
+class Safe(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.folder = Path(folder.name)
+
+  def test_files_are_private_and_links_are_not_followed(self):
+    other, file = self.folder / "other", self.folder / "file"
+    other.write_text("mine")
+    file.symlink_to(other)
+    safe.write(file, "new")
+    self.assertEqual((other.read_text(), file.read_text(), file.is_symlink()), ("mine", "new", False))
+    self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+    self.assertEqual(len(list(self.folder.iterdir())), 2)
+
+  def test_only_ordinary_files_of_a_sensible_size_are_read(self):
+    file, pipe = self.folder / "file", self.folder / "pipe"
+    file.write_text("x" * 11)
+    os.mkfifo(pipe)
+    self.assertEqual(safe.read(file, 11), "x" * 11)
+    for path in (file, pipe):
+      with self.assertRaises(ValueError):
+        safe.read(path, 10)
+    for text in ("[" * 60000, "[]", "{"):
+      file.write_text(text)
+      with self.assertRaises(ValueError):
+        safe.read_object(file)
+
+  def test_lines_that_are_too_long_are_left_out(self):
+    file = self.folder / "file"
+    file.write_text("a\n" + "b" * 25 + "\nc\nlast")
+    with open(file) as pipe:
+      self.assertEqual(list(safe.lines(pipe, 10)), ["a\n", "c\n", "last"])
+
+  def test_commands_end_in_time_and_print_only_so_much(self):
+    done = safe.run(["sh", "-c", "echo out; echo err >&2; exit 3"], 5)
+    self.assertEqual((done.returncode, done.stdout, done.stderr), (3, "out\n", "err\n"))
+    started = time.monotonic()
+    for command, why in (("sleep 30 & sleep 30", "too long"), ("yes", "too much"), ("exec >&- 2>&-; sleep 30", "too long")):
+      with self.assertRaisesRegex(RuntimeError, why):
+        safe.run(["sh", "-c", command], 0.3, 1000)
+    self.assertLess(time.monotonic() - started, 5)
+
+
+class Process(unittest.TestCase):
+  def claude(self, script):
+    events = queue.Queue()
+    with mock.patch.object(agents.Claude, "command", return_value=["sh", "-c", script]):
+      it = agents.Claude("claude", events, "auto", "/")
+    self.addCleanup(lambda: it.process.stdin.close())
+    return it, events
+
+  def wait(self, it, seconds):
+    end = time.monotonic() + seconds
+    while not it.ended and time.monotonic() < end:
+      time.sleep(0.02)
+    self.assertTrue(it.ended)
+
+  def test_what_ignores_a_stop_is_ended_with_its_children(self):
+    it, events = self.claude("trap '' TERM; sleep 60 & echo '{\"pid\": '$!'}'; wait; sleep 60")
+    child = events.get(timeout=5)[2]["pid"]
+    it.finish()
+    self.wait(it, 5)
+    with self.assertRaises(ProcessLookupError):
+      os.kill(child, 0)
+
+  def test_no_signal_after_it_has_ended(self):
+    it, events = self.claude("exit 0")
+    self.assertEqual(events.get(timeout=5)[0], "gone")
+    self.wait(it, 5)
+    with mock.patch.object(voice.os, "killpg") as kill:
+      it.stop()
+      it.finish()
+    kill.assert_not_called()
+
+  def test_what_is_too_long_to_show_is_refused(self):
+    it = agent()
+    ask = it.read({"type": "control_request", "request_id": "r", "request": {
+      "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "x" * (safe.TEXT + 1)}}})
+    self.assertEqual(ask, [])
+    self.assertEqual(it.sent[-1]["response"]["response"]["behavior"], "deny")
+
+  def test_the_backend_cleans_up_when_the_shell_ends_it(self):
+    with tempfile.TemporaryDirectory() as folder:
+      env = {**os.environ, "XDG_CONFIG_HOME": folder, "XDG_STATE_HOME": folder, "XDG_DATA_HOME": folder, "XDG_RUNTIME_DIR": folder}
+      old, recent = Path(folder) / "omaracle-old.wav", Path(folder) / "omaracle-new.wav"
+      old.touch()
+      recent.touch()
+      os.utime(old, (0, 0))
+      process = subprocess.Popen([sys.executable, "-B", voice.__file__], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+      with process:
+        while '"settings"' not in process.stdout.readline():
+          pass
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(5), 0)
+      self.assertEqual((old.exists(), recent.exists()), (False, True))
+
+
 class Dictation(unittest.TestCase):
   def heard(self, backend, code=0, out="", err=""):
-    with mock.patch.object(voice.subprocess, "run", return_value=mock.Mock(returncode=code, stdout=out, stderr=err)):
+    with mock.patch.object(safe, "run", return_value=mock.Mock(returncode=code, stdout=out, stderr=err)):
       return backend("x.wav")[0]
 
   def test_voxtype_prints_about_the_file_first(self):
@@ -532,6 +962,19 @@ class Shortcuts(unittest.TestCase):
     with self.assertRaises(shortcuts.Refused):
       shortcuts.change("F9")
     self.assertEqual(self.file.read_text(), before)
+
+  def test_changes_made_at_the_same_time_stay(self):
+    before = self.file.read_text()
+    self.file.write_text(before + "-- theirs\n")
+    with self.assertRaises(shortcuts.Refused):
+      shortcuts.write("ours\n", before)
+    self.assertEqual(self.file.read_text(), before + "-- theirs\n")
+
+  def test_the_file_keeps_its_permissions(self):
+    for mode in (0o600, 0o644):
+      self.file.chmod(mode)
+      shortcuts.change("SUPER + F8" if mode == 0o600 else "SUPER + F9")
+      self.assertEqual(self.file.stat().st_mode & 0o777, mode)
 
   def test_labels(self):
     for keys, shown in (("SUPER + Super_R", "Right Super"), ("CTRL + Control_L", "Left Ctrl"), ("ALT + SUPER + a", "Super + Alt + A"),

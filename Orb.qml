@@ -97,6 +97,7 @@ Item {
   onModeChanged: wake()
   onLevelChanged: if (mode === "listening") wake()
   onTintChanged: wake()
+  onColsChanged: wake()
   onVisibleChanged: { motion.last = 0; wake() }
 
   Timer {

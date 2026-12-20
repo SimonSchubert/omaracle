@@ -8,8 +8,11 @@ your default agent and answers out loud.
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/SimonSchubert/omaracle --enable
+omarchy plugin add https://github.com/SimonSchubert/omaracle.git --enable
 ```
+
+The plugin is this repo, cloned to `~/.config/omarchy/plugins/io.github.simonschubert.omaracle`. `omarchy plugin update`
+takes new versions, which run once you restart the shell with `omarchy restart shell`.
 
 Then choose a shortcut: click the new icon in the bar, point at the orb, open "settings", click "choose keys" and press
 them. A modifier by itself, such as Right Super, is held to talk and stays a normal modifier. Other keys can be tapped or
@@ -35,14 +38,28 @@ Optional, and offline once installed:
 ```
 
 This puts Supertonic 3 in `~/.local/share/omaracle` (about 190 MB): the `sherpa-onnx` Python package from PyPI, in a
-virtual environment of its own, and the model from Hugging Face, checked against fixed checksums. Run it again when Omaracle
+virtual environment of its own, and the model from Hugging Face. Versions, sizes and SHA-256 checksums of all of it are fixed
+in [`requirements.txt`](requirements.txt) and the script, which needs no administrator rights and changes nothing else. Run it again when Omaracle
 says that replies can't be read aloud anymore, which happens when a system update brings a new Python version.
 
 ### What it needs
 
-- Omarchy 4 (tested with 4.6) with a dictation app chosen under Setup › Defaults › Dictation: Superwhisper, Voxtype or Hex
-- Claude Code as the default agent. Any other default agent opens in a terminal with what you said
+- Omarchy 4 (tested with 4.6) with a dictation app chosen under Setup › Defaults › Dictation or in Omaracle's settings: Superwhisper, Voxtype or Hex
+- A default agent, signed in and chosen with `omarchy default agent` or in Omaracle's settings. See [Agents](#agents)
 - `python3` and `pw-record` (PipeWire), which come with Omarchy, and `uv` for the spoken replies
+
+## Agents
+
+| Agent | |
+|---|---|
+| Claude Code, Grok | everything here, tested with the real thing |
+| Codex, Pi, OpenCode, Kilo | the same, tested with the real programs but a scripted model. They don't speak up by themselves when something in the background is done; ask them |
+| Local model | in Pi, once the model runs. Not tested yet |
+| Copilot, Cursor, Kimi, Qwen, Oh My Pi, MiniMax, Devin, Antigravity, Hermes | should work, as they speak the same protocol as Grok (ACP), but not tested yet. They ask by rules of their own, whatever the settings say |
+| Amp, Crush, DeepSeek Harness, Freebuff, Muse, OpenClaw, Ori | open in a terminal with what you said, each time as a new conversation |
+
+An agent that isn't installed, or a local model that isn't running, also opens in a terminal, where Omarchy sets it up.
+`omarchy agent` asks for no permission there, so with "before every change" Omaracle says so instead of opening it.
 
 ## Use
 
@@ -53,33 +70,43 @@ With one of the shortcuts above:
 | Hold Right Super | listens until you let go, then sends. A tap or a shortcut with it does nothing |
 | Tap Super + Alt + A | listens, and sends when you stop talking; held, when you let go |
 | Click the orb | talk, or send what you said; right-click cancels |
-| Drag the orb | it docks to the left or right edge; dropped on the × it closes and stops what it's doing |
+| Drag the orb | it docks to the nearest edge of the screen; dropped on the × it closes and stops what it's doing |
+| Scroll on the orb | makes it bigger or smaller |
 | Point at the orb | what you asked, the last answer, and buttons |
 | Click the bar icon | shows the orb and listens; again hides it, and a task goes on. Right-click only shows or hides it |
 | Talk while it works | say "stop", or add something |
 | Leave it working | something long goes on in the background, and it tells you when it's done |
 | Talk when it asks | say yes or no, or what to do instead |
 
-`omarchy-shell omaracle say "<text>"` asks without speaking; `cancel`, `fresh` (new conversation), `mute`, `settings` and
+`omarchy-shell omaracle say "<text>"` asks without speaking (like all arguments, other programs can see the text while it runs); `cancel`, `fresh` (new conversation), `mute`, `settings` and
 `status` work too.
 
 ## Settings
 
-Point at the orb and choose "settings": the shortcut, whether replies are read aloud, whether they also show as text, the voice and
-its speed, whether the agent asks only when unsure or before every change, and the folder it starts in. A new folder
-starts a new conversation.
+Point at the orb and choose "settings": the shortcut, the agent and the dictation app (voice input), whether replies are read aloud, whether they also show as text, the voice and
+its speed, the size of the orb, whether the agent asks only when unsure or before every change, and the folder it starts in. A new folder
+or another agent starts a new conversation.
 
-They are saved in `~/.config/omaracle/settings.json`. The agent and the dictation app follow Omarchy's defaults.
+They are saved in `~/.config/omaracle/settings.json`, the size and place of the orb in
+`~/.local/state/omaracle-place.json`. The agent and the dictation app follow Omarchy's
+defaults until you choose "custom", which offers the installed ones that Omaracle can use. Omarchy's own defaults stay as they are.
 
 ## What it does with your voice and your computer
 
-- It records only while the orb listens. The recording is a temporary file for the dictation app and is deleted right
+- It records only while the orb listens, five minutes at most, and never behind a locked screen: locking throws a recording
+  away and silences replies. The recording is a temporary file for the dictation app and is deleted right
   after. Voxtype and Hex transcribe on your computer. Superwhisper uses its cloud if that is its mode, and keeps these in
   its history like any dictation.
-- What you said goes to your agent, as if you had typed it there.
-- The agent can run commands and change files. Claude runs in auto mode, like `omarchy agent`, and what that won't decide
-  it asks you. "Before every change" in the settings has it ask more.
+- What you said goes to your agent, as if you had typed it there. It isn't passed in arguments, where other users of the
+  computer could read it.
+- The agent can run commands and change files. Claude, Grok and Codex decide by themselves what is safe, as with
+  `omarchy agent`; what Claude and Grok won't decide they ask you, while Codex has it reviewed by another model. Pi, OpenCode
+  and Kilo mostly just do it. "Before every change" in the settings has all of these ask you first. If you change that while
+  one of them works, it counts from your next request; with Claude, at once.
+- Only a plain yes allows something, only this once, and only what was already asked when you began to talk. What is too long
+  to show is refused.
 - Omaracle itself sends nothing anywhere. Only `setup-speech.sh` downloads something.
+- It starts with your first request, not with the shell. Turned off or removed, it ends within seconds, together with the agent.
 
 ## Remove
 
@@ -87,13 +114,21 @@ Remove the shortcut in the settings, or take its line out of `~/.config/hypr/bin
 
 ```sh
 omarchy plugin remove io.github.simonschubert.omaracle
+```
+
+That unloads it from the shell, ends the agent it started and deletes the clone. The voice, the settings and the orb's place
+stay; delete them too to leave nothing behind:
+
+```sh
 rm -rf ~/.local/share/omaracle ~/.config/omaracle ~/.local/state/omaracle-{place,session}.json
 ```
 
 ## How it works
 
-- `voice.py` records with `pw-record`, notices when you stop, has the dictation app turn it into text, and talks with
-  Claude Code in the background. Claude ends after 10 minutes without use, but not while something it started still runs.
+- `voice.py` records with `pw-record`, notices when you stop, and has the dictation app turn it into text.
+- `agents.py` talks with the agent in the background: Claude Code's stream-json, Codex's app server, Pi's RPC mode, and ACP
+  for the others. `pi-ask.ts` has Pi ask before a change, and the hook in `grok-ask` Grok, also when its own settings or Claude's allow everything. The agent ends after 10 minutes without use, but not while
+  something it started still runs.
   If nothing comes from it for a while, Omaracle says so, and ends it only when it doesn't react to "stop" either.
   What you say within the next 12 hours continues the conversation, also after a restart of the shell.
 - `speaker.py` reads replies aloud in a process of its own, which ends after 5 minutes of silence. Superwhisper tells the
@@ -103,10 +138,16 @@ rm -rf ~/.local/share/omaracle ~/.config/omaracle ~/.local/state/omaracle-{place
 - The orb (`OrbArt.js`) is a port of the one in [Omalauncher](https://github.com/SimonSchubert/omalauncher), the Android
   launcher.
 
-Tests: `python3 test/test_voice.py`
+## Development
 
-`test/evals/run.py` has conversations with the real agent in a sandbox and checks what it did, which costs tokens.
-`test/evals/hearing.py` checks whether the end of speech is noticed.
+```sh
+python3 test/test_voice.py                                # the voice agent, the agents' messages, shortcuts and speech
+test/evals/links.py                                       # the installed Codex, Pi, OpenCode and Kilo, with a scripted model
+test/evals/run.py                                         # conversations with the real Claude in a sandbox; costs tokens
+~/.local/share/omaracle/venv/bin/python test/evals/hearing.py   # whether the end of speech is noticed
+```
+
+A change to a QML file or to `voice.py` runs after `omarchy restart shell`.
 
 ## License
 

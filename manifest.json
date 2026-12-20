@@ -16,6 +16,12 @@
     "displayName": "Omaracle",
     "description": "Click to talk to your default agent, right-click to show or hide the orb.",
     "category": "Tools",
+    "aliases": [
+      "voice",
+      "talk",
+      "agent",
+      "orb"
+    ],
     "allowMultiple": false,
     "defaultSection": "right"
   }

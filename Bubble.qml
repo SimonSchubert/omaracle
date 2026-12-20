@@ -12,8 +12,11 @@ OverlayWindow {
 
   required property var voice
 
-  property bool rightSide: true
-  property real down: Place.START
+  property string edge: Place.EDGES[0]
+  property real along: Place.START
+  property int orbSize: Place.SIZE
+  readonly property int orbSizes: Place.SIZES.length
+  property bool resizing: false
   property bool dragging: false
   property bool overBin: false
   property bool near: false
@@ -33,33 +36,57 @@ OverlayWindow {
   }
 
   function settle() {
-    orb.x = Place.edge(room, rightSide)
-    orb.y = Place.height(room, down)
+    var spot = Place.spot(room, edge, along)
+    orb.x = spot.x
+    orb.y = spot.y
   }
+
+  function resize(size) {
+    size = Place.within(size, 0, orbSizes - 1)
+    if (dragging || size === orbSize) return
+    resizing = true
+    orbSize = size
+    settle()
+    resizing = false
+    save()
+  }
+
+  function save() { place.setText(JSON.stringify({ edge: edge, along: along, size: orbSize }) + "\n") }
 
   function drop() {
     var closes = overBin
     dragging = false
     overBin = false
-    rightSide = Place.onRight(room, orb.x)
-    down = closes ? down : Place.down(room, orb.y)
     if (closes) voice.end()
-    else place.setText(JSON.stringify({ right: rightSide, down: down }) + "\n")
+    else {
+      edge = Place.nearest(room, orb.x, orb.y)
+      along = Place.along(room, edge, orb.x, orb.y)
+      save()
+    }
     settle()
   }
 
   onRoomChanged: if (!dragging) settle()
 
+  // Only written: the shell would read a file of any size.
   FileView {
     id: place
     path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omaracle-place.json"
-    blockLoading: true
+    preload: false
     printErrors: false
-    onLoaded: {
-      var saved = Place.parse(text())
-      root.rightSide = saved.right
-      root.down = saved.down
-      root.settle()
+  }
+  Process {
+    running: true
+    command: ["head", "-c", "1000", place.path]
+    stderr: StdioCollector {}
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var saved = Place.parse(text)
+        root.edge = saved.edge
+        root.along = saved.along
+        root.orbSize = saved.size
+        root.settle()
+      }
     }
   }
 
@@ -77,7 +104,8 @@ OverlayWindow {
     id: bin
     over: root.overBin
     x: (parent.width - width) / 2
-    y: parent.height - height - Style.space(24)
+    // Clear of an orb docked below it.
+    y: root.room.bottom - height - Style.space(24)
     opacity: root.dragging ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
@@ -85,7 +113,7 @@ OverlayWindow {
 
   Orb {
     id: orb
-    cols: 31
+    cols: Place.SIZES[root.orbSize]
     dot: 2
     rest: 0.6
     framed: true
@@ -93,8 +121,8 @@ OverlayWindow {
     level: root.voice.level
     listenColor: root.voice.listenColor
 
-    Behavior on x { enabled: !root.dragging && root.contentRevealed; NumberAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
-    Behavior on y { enabled: !root.dragging && root.contentRevealed; NumberAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
+    Behavior on x { enabled: !root.dragging && !root.resizing && root.contentRevealed; NumberAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: !root.dragging && !root.resizing && root.contentRevealed; NumberAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
 
     Connections {
       target: root.voice
@@ -108,6 +136,7 @@ OverlayWindow {
       acceptedButtons: Qt.LeftButton | Qt.RightButton
       cursorShape: root.dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
       property point grabbed: Qt.point(0, 0)
+      property real scrolled: 0
 
       onPressed: function(mouse) { grabbed = Qt.point(mouse.x, mouse.y) }
       onPositionChanged: function(mouse) {
@@ -124,6 +153,15 @@ OverlayWindow {
         else if (mouse.button === Qt.RightButton) root.voice.tell({ do: "cancel" })
         else root.voice.talk()
       }
+      // A trackpad sends many small steps for one notch of a wheel.
+      onWheel: function(wheel) {
+        var turn = wheel.angleDelta.y
+        scrolled = scrolled * turn < 0 ? turn : scrolled + turn
+        if (Math.abs(scrolled) < 120) return
+        root.resize(root.orbSize + (scrolled > 0 ? 1 : -1))
+        scrolled = 0
+      }
+      onExited: scrolled = 0
       onCanceled: if (root.dragging) { root.overBin = false; root.drop() }
     }
   }
@@ -140,8 +178,11 @@ OverlayWindow {
     id: card
     width: Style.space(root.setting ? 476 : 320)
     height: column.implicitHeight + contentTopInset + contentBottomInset
-    x: orb.x > root.width / 2 ? orb.x - width - Style.space(4) : orb.x + orb.width + Style.space(4)
-    y: Place.within(orb.y + (orb.height - height) / 2, root.room.top + Style.gapsOut, root.height - height - Style.gapsOut)
+    x: root.edge === "right" ? orb.x - width - Style.space(4) : root.edge === "left" ? orb.x + orb.width + Style.space(4)
+      : Place.within(orb.x + (orb.width - width) / 2, Style.gapsOut, root.width - width - Style.gapsOut)
+    // On a small screen it rather covers the orb than leaves the screen.
+    y: Place.within(root.edge === "bottom" ? orb.y - height - Style.space(4) : root.edge === "top" ? orb.y + orb.height + Style.space(4)
+      : orb.y + (orb.height - height) / 2, root.room.top + Style.gapsOut, root.height - height - Style.gapsOut)
     radius: Style.cornerRadius
     padding: Style.spacing.popupPadding
     color: Commons.Color.popups.background

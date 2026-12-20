@@ -54,7 +54,8 @@ class Speaker:
   def __init__(self, model):
     self.model = Path(model)
     self.tts = None
-    self.texts, self.pieces = queue.Queue(), queue.Queue()
+    # Sound is large and made faster than it plays.
+    self.texts, self.pieces = queue.Queue(), queue.Queue(4)
     self.generation = 0
     self.player = None
     self.lock = threading.Lock()
