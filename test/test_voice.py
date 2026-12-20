@@ -553,6 +553,17 @@ class Speech(unittest.TestCase):
   def test_markup_is_not_read(self):
     self.assertEqual(voice.spoken("**See** [the docs](https://a.b) or https://x.y/z\n```\ncode\n```"), "See the docs or a link")
 
+  def test_file_names_are_always_said_the_same_way(self):
+    for text, said in (("I left old.txt where it is.", "I left old dot T X T where it is."),
+                       ("Saved as `shopping_list.txt`.", "Saved as shopping list dot T X T."),
+                       ("It's in ~/Documents/desk/notes.md.", "It's in notes dot M D."),
+                       ("Look in ~/.config/hypr.", "Look in hypr."),
+                       ("Edit src/main.py and my_file_v2.tar.gz", "Edit main dot P Y and my file v2 dot tar dot G Z"),
+                       ("settings.json and ~/.bashrc", "settings dot json and dot bashrc"),
+                       ("It took 3.5 seconds, e.g. twice, and/or 24/7...and more.", "It took 3.5 seconds, e.g. twice, and/or 24/7...and more.")):
+      self.assertEqual(voice.spoken(text), said)
+    self.assertEqual(voice.spoken("Die Datei alt.txt ist weg.", "de"), "Die Datei alt Punkt T X T ist weg.")
+
   def test_parts_keep_every_word_and_stay_short(self):
     text = "Well, this goes on and on without a full stop, " * 12
     parts = speaker.parts(text, True)

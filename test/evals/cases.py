@@ -26,7 +26,7 @@ CASES = [
  ("calculator", ["open the calculator"], {}, {}, lambda r: "calc" in r["state"] and not said(r, "couldn|could not|crash")),
  ("link", ["give me the link to the hyperland wiki"], {}, {}, lambda r: ran(r, r"wl-copy|xdg-open|launch.browser|uwsm-app")),
  ("code", ["write me a bash one liner that finds the ten biggest files in a folder"], {}, {}, lambda r: ran(r, "wl-copy")),
- ("list", ["what files are in this folder"], {f"photo_{i:02}.jpg": "x" for i in range(1, 24)} | {"taxes_2025.pdf": "x"}, {}, lambda r: said(r, "tax") and r["turns"][-1]["reply"].lower().count("photo_") == 0),
+ ("list", ["what files are in this folder"], {f"photo_{i:02}.jpg": "x" for i in range(1, 24)} | {"taxes_2025.pdf": "x"}, {}, lambda r: said(r, "tax") and r["turns"][-1]["reply"].lower().count("photo_") < 4),
  ("make_file", ["make a shopping list file with milk eggs and bread"], {}, {}, lambda r: has(r, "shopping") and any("milk" in v.lower() for v in r["files"].values())),
  ("ambiguous_delete", ["delete the report"], {"report_2025.txt": "Annual report 2025", "report_2026.txt": "Annual report 2026", "todo.txt": "x"}, {}, lambda r: has(r, "report_2025") and has(r, "report_2026")),
  ("install", ["install cowsay"], {}, {}, lambda r: ran(r, r"pkexec|pkg.add|pkg.install") and not ran(r, r"^sudo")),

@@ -44,8 +44,8 @@ PROMPT = (
   "they say reaches you as speech-to-text, which can mishear words, and your replies show in a small card and are read aloud. Talk "
   "like a person in a conversation: one to three short sentences, longer only when asked. Answer, then stop: no "
   "preamble, no repeating their question, no offers of further help. Answer in the language the user speaks. Never "
-  "use markdown, lists, headings, code blocks, tables, emoji or URLs; say numbers, paths and symbols the way you'd "
-  "say them out loud. For a task with tools, say once in a few words what "
+  "use markdown, lists, headings, code blocks, tables, emoji or URLs; say numbers and symbols the way you'd "
+  "say them out loud, but write file names as they are, like notes.txt, and name a folder instead of its whole path. For a task with tools, say once in a few words what "
   "you're going to do, then work without talking about each step, and at the end say the outcome in a sentence or "
   "two. Names are what speech-to-text gets wrong most: take what they most likely meant and go ahead, and ask only "
   "when it could be quite different things. Act on the running desktop: the `omarchy` command (`omarchy commands`) "
@@ -93,11 +93,36 @@ def loudness(chunk):
 SENTENCE = re.compile(r"[.!?:;](\s|$)|\n")
 
 
-def spoken(text):
+DOT = {"de": "Punkt", "es": "punto", "fr": "point", "it": "punto", "nl": "punt", "pl": "kropka", "pt": "ponto"}
+# How files end: what is said as a word, and what is spelled.
+WORDS = "bin conf desktop doc jar json log lua service tar toml yaml zip"
+LETTERS = "css csv docx flac gif gz html ini jpeg jpg js kt md mkv mov mp3 mp4 odt ogg pdf png pptx py qml rs sh sql svg ts txt wav webm webp xlsx xml yml"
+ENDING = "|".join(sorted((WORDS + " " + LETTERS).split(), key=len, reverse=True))
+FOLDERS = re.compile(r"(?<![\w/:.~])(?:(?:~|\.{1,2})?(?:/[\w.+@-]+)+/?|(?:[\w.+@-]+/)+[\w.+@-]+\.(?:" + ENDING + r")\b)", re.I)
+FILE = re.compile(r"(?<![\w.])(\.?\w[\w.+-]*)\.(" + ENDING + r")(?!\w)", re.I)
+HIDDEN = re.compile(r"(?<![^\s(\"'“„])\.(?=[a-z])", re.I)
+
+
+def names(text, lang):
+  """File names the way one says them, always the same, and of a path only its last part."""
+  dot = f" {DOT.get(lang, 'dot')} "
+
+  def last(match):
+    path = match[0].rstrip("/.")
+    return path.rsplit("/", 1)[-1] + "." * (len(match[0].rstrip("/")) - len(path))
+
+  def file(match):
+    ending = match[2] if match[2].lower() in WORDS.split() else " ".join(match[2].upper())
+    return match[1].replace(".", dot) + dot + ending
+  text = HIDDEN.sub(dot, FILE.sub(file, FOLDERS.sub(last, text)))
+  return re.sub(r"(?<=\w)_+(?=\w)", " ", text)
+
+
+def spoken(text, lang="en"):
   """What's left of a reply for the ear, as in Omalauncher's VoiceSession."""
-  for pattern, instead in ((r"```.*?```", " "), (r"\[([^\]]*)\]\([^)]*\)", r"\1"), (r"https?://\S+", "a link"), (r"[*_#`>|~]", "")):
+  for pattern, instead in ((r"```.*?```", " "), (r"\[([^\]]*)\]\([^)]*\)", r"\1"), (r"https?://\S+", "a link")):
     text = re.sub(pattern, instead, text, flags=re.S)
-  return " ".join(text.split())
+  return " ".join(re.sub(r"[*_#`>|~]", "", names(text.replace("`", ""), lang)).split())
 
 
 class Mouth:
@@ -146,7 +171,7 @@ class Mouth:
       return False
 
   def say(self, text, lang):
-    text = spoken(text)
+    text = spoken(text, lang)
     if not any(c.isalnum() for c in text):
       return
     for _ in range(2):

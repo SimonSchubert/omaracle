@@ -32,7 +32,8 @@ STAND_INS = """omarchy omarchy-reminder omarchy-theme-set omarchy-theme-current 
 STYLE = {
   "markdown": r"\*\*|`|^#|^\s*[-*•] |^\s*\d+\. |\|.*\|",
   "url": r"https?://|www\.|\w\.(org|com|net)\b",
-  "path": r"(?<!\w)[~/][\w.]+/|\w_\w",
+  "path": r"(?<!\w)[~/][\w.]+/",
+  "spelled name": r"\bdot (t ?x ?t|text|p ?y|s ?h|m ?d|p ?d ?f)\b",
   "emoji": "[\U0001F300-\U0001FAFF✅✨]",
   "offer": r"let me know|would you like|want me to|anything else|feel free|happy to|soll ich|möchtest du",
 }
