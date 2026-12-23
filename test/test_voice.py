@@ -1215,6 +1215,12 @@ class Installed(unittest.TestCase):
       self.assertEqual(command[3], str(voice.SPEECH / "phonon-13.3m-en"))
 
 
+class LiveListenBehavior(unittest.TestCase):
+  def test_live_listen_setting_is_bool(self):
+    self.assertTrue(voice.valid_live_listen(True))
+    self.assertTrue(voice.valid_live_listen(False))
+    self.assertFalse(voice.valid_live_listen("true"))
+
 class OrbAndVoiceBehavior(unittest.TestCase):
   def test_hide_delay_is_valid(self):
     for value in (0, 5, 10, 37, 3600):

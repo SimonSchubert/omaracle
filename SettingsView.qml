@@ -267,6 +267,17 @@ Column {
   Choices {
     width: parent.width
     visible: root.voice.canSpeak
+    label: root.strings.t("set.live")
+    options: [
+      { value: false, label: root.strings.t("live.off") },
+      { value: true, label: root.strings.t("live.on") }
+    ]
+    value: root.now.liveListen === true ? true : false
+    onPicked: function(value) { root.set("liveListen", value === true) }
+  }
+  Choices {
+    width: parent.width
+    visible: root.voice.canSpeak
     label: root.strings.t("set.autolistening")
     options: [
       { value: true, label: root.strings.t("autolistening.on") },

@@ -309,7 +309,7 @@ DICTATION = {"superwhisper": superwhisper, "voxtype": voxtype, "hex": hex_}
 
 # The defaults, and the names the old index could stand for.
 DEFAULTS = {"aloud": "spoken", "text": "always", "voice": "Harper", "speed": 1, "permissions": "auto", "muted": False,
-            "agent": "", "dictation": "", "hideDelay": 5, "answerMode": "hold", "autoListen": True}
+            "agent": "", "dictation": "", "hideDelay": 5, "answerMode": "hold", "autoListen": True, "liveListen": False}
 OLD_INDEX = ["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Easton", "Micah", "Trevor", "Russell"]
 
 
@@ -322,6 +322,10 @@ def valid_answer_mode(value):
 
 
 def valid_auto_listen(value):
+  return type(value) is bool
+
+
+def valid_live_listen(value):
   return type(value) is bool
 
 
@@ -397,6 +401,7 @@ class Settings:
     "hideDelay": valid_hide_delay,
     "answerMode": valid_answer_mode,
     "autoListen": valid_auto_listen,
+    "liveListen": valid_live_listen,
   }
 
   def __init__(self):
@@ -542,6 +547,7 @@ class Voice:
     self.cache_agent = None
     self.superwhisper_source = None
     self.last_reply = ""
+    self.live_listening = False
 
   def emit(self, event, **fields):
     print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
@@ -653,6 +659,20 @@ class Voice:
     self.answer_window = True
     self.listen()
 
+  def set_live_listening(self, enabled):
+    enabled = bool(enabled)
+    if not enabled:
+      self.live_listening = False
+      if self.state == "listening":
+        self.drop_recording()
+        self.settle()
+      return
+    if self.locked or self.settings["muted"] or not self.settings["liveListen"]:
+      return
+    self.live_listening = True
+    if self.state == "idle" and not self.asks:
+      self.listen()
+
   def start_auto_reply_window(self, text):
     if self.asks or self.locked or self.settings["muted"] or not self.settings["autoListen"]:
       return
@@ -726,6 +746,7 @@ class Voice:
       elif self.busy:
         self.interrupt()
     elif do == "end":
+      self.live_listening = False
       self.drop_recording()
       self.drop_transcription()
       if self.busy:
@@ -734,7 +755,10 @@ class Voice:
         self.leave()
       self.hush()
       self.settle()
+    elif do == "live":
+      self.set_live_listening(command.get("enabled") is True)
     elif do == "lock":
+      self.live_listening = False
       self.locked = command.get("locked") is True
       if self.locked:
         self.drop_recording()
@@ -744,6 +768,7 @@ class Voice:
     elif do == "hush":
       self.hush()
     elif do == "mute":
+      self.live_listening = False
       self.settings.put(muted=not self.settings["muted"])
       if self.settings["muted"]:
         self.hush()
@@ -940,6 +965,8 @@ class Voice:
       self.settle()
     else:
       self.aloud, self.lang = True, lang[:2] or self.lang
+      if self.live_listening:
+        threading.Timer(0.25, self.set_live_listening, args=(True,)).start()
       if self.answer_window:
         self.answer_window = False
         command = permission_command(text) if self.asks else None

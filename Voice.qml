@@ -40,17 +40,29 @@ Item {
   readonly property var ask: asks.length > 0 ? asks[0] : null
   readonly property string orbMode: (phase === "working" || phase === "idle") && (streaming || speaking) ? "speaking" : phase === "transcribing" ? "working" : phase
 
-  function open() { opened = true }
+  function open() {
+    opened = true
+    if (settings.liveListen === true) tell({ do: "live", enabled: true })
+  }
   function end() {
     tell({ do: "end" })
     opened = false
   }
   function close() {
+    tell({ do: "live", enabled: false })
     if (phase === "listening") tell({ do: "cancel" })
     if (speaking) tell({ do: "hush" })
     opened = false
   }
-  onOpenedChanged: if (!opened) { reading = false; setting = false }
+  onOpenedChanged: {
+    if (!opened) {
+      reading = false
+      setting = false
+      tell({ do: "live", enabled: false })
+    } else if (settings.liveListen === true) {
+      tell({ do: "live", enabled: true })
+    }
+  }
   onNoticeChanged: if (notice !== "") reading = true
 
   function showSettings() {
