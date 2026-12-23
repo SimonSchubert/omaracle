@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import unittest
 from types import SimpleNamespace
 from pathlib import Path
@@ -21,6 +22,7 @@ import safe
 import shortcuts
 import speaker
 import voice
+import words
 
 
 def agent():
@@ -48,6 +50,51 @@ class Verdict(unittest.TestCase):
       self.assertIs(voice.verdict(said), False, said)
     for said in ("Yes please.", "okay danke", "please do"):
       self.assertIs(voice.verdict(said), True, said)
+
+  def test_every_language_can_say_yes_and_no(self):
+    for said in ("Oui, merci.", "¡Sí!", "Tak, proszę.", "Да, пожалуйста.", "Ναι.", "Evet, tamam.", "نعم، شكرًا.", "हाँ।", "जी हाँ", "はい、お願いします。",
+                 "はいお願いします", "네, 해주세요.", "Được rồi.", "Ja tak", unicodedata.normalize("NFD", "Được")):
+      self.assertIs(voice.verdict(said), True, said)
+    for said in ("Non merci.", "Nej tak.", "İptal!", "Нет.", "Όχι!", "لا، شكرًا", "नहीं।", "जी नहीं, धन्यवाद", "いいえ、結構です。", "아니요.", "Không, cảm ơn."):
+      self.assertIs(voice.verdict(said), False, said)
+    for said in ("Oui, mais pas le deuxième", "Tak, ale nie wszystkie", "はい、でも二つ目は残して", "हाँ लेकिन दूसरी नहीं", "Да, но не всё", "네 근데 하나만", "Thanks."):
+      self.assertIsNone(voice.verdict(said), said)
+
+  def test_no_word_is_both_yes_and_no(self):
+    for lang, (yes, no) in words.ANSWERS.items():
+      for word in yes.split("|"):
+        self.assertIs(voice.verdict(word), True, (lang, word))
+      for word in no.split("|"):
+        self.assertIs(voice.verdict(word), False, (lang, word))
+
+  def test_a_word_over_and_over_is_decided_at_once(self):
+    said = {word for both in words.ANSWERS.values() for part in both for word in part.split("|")} | set(words.POLITE.split("|")) | {"stop", "ok", "please do"}
+    began = time.monotonic()
+    for word in said:
+      self.assertIsNone(voice.verdict(f"{word} " * 200 + "x"), word)
+    self.assertLess(time.monotonic() - began, 20)
+
+
+class Translations(unittest.TestCase):
+  def test_catalogs_are_complete_and_their_words_are_understood(self):
+    folder = Path(__file__).parent.parent / "i18n"
+    english = json.loads((folder / "en.json").read_text())
+    catalogs = {path.stem: json.loads(path.read_text()) for path in folder.glob("*.json")}
+    # As many as the voice speaks; Brazil has its own beside Portugal's.
+    self.assertEqual(set(catalogs), speaker.LANGUAGES | {"pt-BR"})
+    for lang, texts in catalogs.items():
+      self.assertEqual(list(texts), list(english), lang)
+      for key, text in texts.items():
+        self.assertTrue(text.strip(), (lang, key))
+        self.assertEqual(text.count("%1"), english[key].count("%1"), (lang, key))
+      self.assertIn(texts["permissions.auto"], texts["error.cantask"], lang)
+      self.assertIn(texts["stop"], texts["error.silent"], lang)
+      self.assertIs(voice.verdict(texts["allow"]), True, lang)
+      for key in ("deny", "stop", "cancel"):
+        self.assertIs(voice.verdict(texts[key]), False, (lang, key))
+    for lang in speaker.LANGUAGES - {"en"}:
+      for table in (words.ANSWERS, words.DOT, words.LINK):
+        self.assertIn(lang, table)
 
 
 class Ears(unittest.TestCase):
@@ -1138,6 +1185,12 @@ class Speech(unittest.TestCase):
                        ("It took 3.5 seconds, e.g. twice, and/or 24/7...and more.", "It took 3.5 seconds, e.g. twice, and/or 24/7...and more.")):
       self.assertEqual(voice.spoken(text), said)
     self.assertEqual(voice.spoken("Die Datei alt.txt ist weg.", "de"), "Die Datei alt Punkt T X T ist weg.")
+    self.assertEqual(voice.spoken("notes.mdを消しました。", "ja"), "notes ドット M Dを消しました。")
+    self.assertEqual(voice.spoken("Voir https://example.org/a", "fr"), "Voir un lien")
+
+  def test_sentences_end_in_other_scripts_too(self):
+    for text, first in (("終わりました。次は？", "終わりました。"), ("काम हो गया। और कुछ?", "काम हो गया।"), ("هل انتهيت؟ نعم", "هل انتهيت؟")):
+      self.assertEqual(text[:voice.SENTENCE.search(text).end()].strip(), first)
 
   def test_parts_keep_every_word_and_stay_short(self):
     text = "Well, this goes on and on without a full stop, " * 12

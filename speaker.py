@@ -14,7 +14,7 @@ from pathlib import Path
 
 IDLE_S = 300
 FIRST, FIRST_MIN, MOST = 80, 20, 200
-ENDS, PAUSES = ".!?…。！？", ",;:–—，；：、"
+ENDS, PAUSES = ".!?…。！？।؟", ",;:–—，；：、،؛"
 LANGUAGES = set("en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi".split())
 QUIET = 0.01
 

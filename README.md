@@ -48,6 +48,14 @@ says that replies can't be read aloud anymore, which happens when a system updat
 - A default agent, signed in and chosen with `omarchy default agent` or in Omaracle's settings. See [Agents](#agents)
 - `python3` and `pw-record` (PipeWire), which come with Omarchy, and `uv` for the spoken replies
 
+## Languages
+
+Omaracle follows the language chosen under Setup › Region › Language: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch,
+English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian,
+Lithuanian, Polish, Portuguese (Portugal and Brazil), Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish,
+Ukrainian and Vietnamese. These are the languages Supertonic 3 speaks; in others Omaracle's own text stays English. You can
+answer its questions with yes or no in any of them. Corrections are welcome: the texts are in `i18n`, the yes and no in `words.py`.
+
 ## Agents
 
 | Agent | |

@@ -17,12 +17,14 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import wave
 from collections import deque
 from pathlib import Path
 
 import agents
 import safe
+import words
 
 RATE = 16000
 CHUNK = 512
@@ -47,22 +49,23 @@ def _only(phrases, fillers):
   return re.compile(rf"(?:(?:{fillers}) )*(?:(?:{phrases})(?: (?:{fillers}))*(?: |$))+", re.I)
 
 
-FILLERS = "please|thanks|thank you|bitte|danke|dank dir|por favor|gracias|merci|s'il te plaît|s'il vous plaît|grazie|obrigado|obrigada"
 YES = _only(
   "yes|yeah|yep|yup|sure|ok|okay|allow(?: it)?|approved?|go ahead|go for it|do it|do that|please do|fine|alright|all right|absolutely|of course|"
-  "sounds good|that's fine|ja|jep|klar|na klar|genau|gerne?|passt|mach das|mach es|mach|mach mal|erlauben|in ordnung|"
-  "si|sí|vale|claro|oui|d'accord|sim|pode|certo|va bene", FILLERS)
+  "sounds good|that's fine|" + words.known(0), words.POLITE)
+# "tak" is yes in Polish, but thanks in Danish: "nej tak".
 NO = _only(
-  "no|nope|nah|deny|don't|do not|don't do (?:it|that)|do not do (?:it|that)|stop|stop (?:it|that)|cancel|cancel (?:it|that)|never mind|nevermind|"
-  "nein|nee|nicht|stopp|hör auf|abbrechen|abbruch|lass (?:es|das)|lieber nicht|non|não|annulla|annule|para|cancela", FILLERS)
+  "nope|nah|deny|don't|do not|don't do (?:it|that)|do not do (?:it|that)|stop|stop (?:it|that)|cancel|cancel (?:it|that)|never mind|nevermind|"
+  + words.known(1), words.POLITE + "|tak")
 
 
 def verdict(said):
   """True for a plain yes, False for a plain no, None for anything else."""
-  words = " ".join(re.sub(r"[^\w']+", " ", said.replace("’", "'")).split())
-  if NO.fullmatch(words):
+  said = unicodedata.normalize("NFC", said.replace("’", "'"))
+  # Marks are the vowels of Hindi, which \w leaves out.
+  plain = " ".join("".join(c if c.isalnum() or c == "'" or unicodedata.category(c)[0] == "M" else " " for c in said).split())
+  if NO.fullmatch(plain):
     return False
-  return True if YES.fullmatch(words) else None
+  return True if YES.fullmatch(plain) else None
 
 
 def loudness(chunk):
@@ -73,22 +76,22 @@ def loudness(chunk):
   return 20 * math.log10(max(rms, 1) / 32768)
 
 
-SENTENCE = re.compile(r"[.!?:;](\s|$)|\n")
+# Japanese has no space after a sentence.
+SENTENCE = re.compile(r"[.!?:;।؟](\s|$)|[。！？]+[」』）”]*|\n")
 
 
-DOT = {"de": "Punkt", "es": "punto", "fr": "point", "it": "punto", "nl": "punt", "pl": "kropka", "pt": "ponto"}
 # How files end: what is said as a word, and what is spelled.
 WORDS = "bin conf desktop doc jar json log lua service tar toml yaml zip"
 LETTERS = "css csv docx flac gif gz html ini jpeg jpg js kt md mkv mov mp3 mp4 odt ogg pdf png pptx py qml rs sh sql svg ts txt wav webm webp xlsx xml yml"
 ENDING = "|".join(sorted((WORDS + " " + LETTERS).split(), key=len, reverse=True))
-FOLDERS = re.compile(r"(?<![\w/:.~])(?:(?:~|\.{1,2})?(?:/[\w.+@-]+)+/?|(?:[\w.+@-]+/)+[\w.+@-]+\.(?:" + ENDING + r")\b)", re.I)
-FILE = re.compile(r"(?<![\w.])(\.?\w[\w.+-]*)\.(" + ENDING + r")(?!\w)", re.I)
+FOLDERS = re.compile(r"(?<![\w/:.~])(?:(?:~|\.{1,2})?(?:/[\w.+@-]+)+/?|(?:[\w.+@-]+/)+[\w.+@-]+\.(?:" + ENDING + r")(?![a-z0-9_]))", re.I)
+FILE = re.compile(r"(?<![\w.])(\.?\w[\w.+-]*)\.(" + ENDING + r")(?![a-z0-9_])", re.I)
 HIDDEN = re.compile(r"(?<![^\s(\"'“„])\.(?=[a-z])", re.I)
 
 
 def names(text, lang):
   """File names the way one says them, always the same, and of a path only its last part."""
-  dot = f" {DOT.get(lang, 'dot')} "
+  dot = f" {words.DOT.get(lang, 'dot')} "
 
   def last(match):
     path = match[0].rstrip("/.")
@@ -103,7 +106,7 @@ def names(text, lang):
 
 def spoken(text, lang="en"):
   """What's left of a reply for the ear, as in Omalauncher's VoiceSession."""
-  for pattern, instead in ((r"```.*?```", " "), (r"\[([^\]]*)\]\([^)]*\)", r"\1"), (r"https?://\S+", "a link")):
+  for pattern, instead in ((r"```.*?```", " "), (r"\[([^\]]*)\]\([^)]*\)", r"\1"), (r"https?://\S+", words.LINK.get(lang, "a link"))):
     text = re.sub(pattern, instead, text, flags=re.S)
   return " ".join(re.sub(r"[*_#`>|~]", "", names(text.replace("`", ""), lang)).split())
 

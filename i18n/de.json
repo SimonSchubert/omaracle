@@ -39,7 +39,7 @@
   "mute": "stumm",
   "unmute": "mit ton",
   "error.dictation": "Das ließ sich nicht in Text umwandeln. %1",
-  "error.nodictation": "Wähle zuerst eine Diktier-App: Setup › Defaults › Dictation%1",
+  "error.nodictation": "Wähle zuerst eine Diktier-App: Einrichtung › Standards › Diktat%1",
   "error.otherdictation": "Der Sprachagent kann %1 noch nicht benutzen",
   "settings": "einstellungen",
   "done": "fertig",
