@@ -17,7 +17,6 @@ import sys
 import tempfile
 import threading
 import time
-import unicodedata
 import wave
 from collections import deque
 from pathlib import Path
@@ -42,30 +41,6 @@ SPEECH = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") /
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "omaracle/settings.json"
 SESSION = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "omaracle-session.json"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-
-
-def _only(phrases, fillers):
-  """Matches when there is nothing else in it: "yes, but not that one" is no yes."""
-  return re.compile(rf"(?:(?:{fillers}) )*(?:(?:{phrases})(?: (?:{fillers}))*(?: |$))+", re.I)
-
-
-YES = _only(
-  "yes|yeah|yep|yup|sure|ok|okay|allow(?: it)?|approved?|go ahead|go for it|do it|do that|please do|fine|alright|all right|absolutely|of course|"
-  "sounds good|that's fine|" + words.known(0), words.POLITE)
-# "tak" is yes in Polish, but thanks in Danish: "nej tak".
-NO = _only(
-  "nope|nah|deny|don't|do not|don't do (?:it|that)|do not do (?:it|that)|stop|stop (?:it|that)|cancel|cancel (?:it|that)|never mind|nevermind|"
-  + words.known(1), words.POLITE + "|tak")
-
-
-def verdict(said):
-  """True for a plain yes, False for a plain no, None for anything else."""
-  said = unicodedata.normalize("NFC", said.replace("’", "'"))
-  # Marks are the vowels of Hindi, which \w leaves out.
-  plain = " ".join("".join(c if c.isalnum() or c == "'" or unicodedata.category(c)[0] == "M" else " " for c in said).split())
-  if NO.fullmatch(plain):
-    return False
-  return True if YES.fullmatch(plain) else None
 
 
 def loudness(chunk):
@@ -447,6 +422,8 @@ class Voice:
     self.told_speechless = False
     self.aloud = False
     self.lang = (os.environ.get("LANG") or "en")[:2]
+    # The language the bubble asks in, and the only one a yes counts in.
+    self.asks_in = "en"
     self.dictation = ""
     self.held = False
     self.modifier = False
@@ -624,6 +601,8 @@ class Voice:
         self.drop_transcription()
         self.hush()
         self.settle()
+    elif do == "language":
+      self.asks_in = str(command.get("lang") or "en")
     elif do == "hush":
       self.hush()
     elif do == "mute":
@@ -822,11 +801,16 @@ class Voice:
 
   def said(self, text, about):
     """What the user said; about is the question that was open when they began to talk, the only one it can answer."""
-    answer = verdict(text)
+    answer = words.verdict(text, self.asks_in)
+    unclear = answer is None and words.unclear(text)
     asked = self.asks and about == self.asks[0]
-    if self.asks and not asked and answer:
+    if self.asks and not asked and (answer or unclear):
       # The question came after they began to talk, so this is no yes to it.
       self.emit("error", what="late", detail="")
+      self.settle()
+      return
+    if asked and unclear:
+      self.emit("error", what="unclear", detail="")
       self.settle()
       return
     if asked:

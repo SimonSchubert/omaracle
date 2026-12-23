@@ -32,6 +32,7 @@
   "error.backend": "The voice agent stopped unexpectedly",
   "error.speech": "Replies can't be read aloud anymore, maybe since a system update. Run setup-speech.sh from the plugin's folder again.%1",
   "error.late": "That question came up while you were talking. Say yes or no to it now.%1",
+  "error.unclear": "That wasn't a clear yes. Say yes or no, or use the buttons.%1",
   "error.typed": "A question is open. Answer it by voice or with the buttons; text from other programs can't answer it.%1",
   "error.locked": "Nothing is done while the screen is locked.%1",
   "error.silent": "Nothing from the agent for a while. It may still be working; say \"stop\" to end it.%1",

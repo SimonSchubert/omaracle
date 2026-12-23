@@ -35,44 +35,57 @@ def agent():
 
 class Verdict(unittest.TestCase):
   def test_yes_no_and_neither(self):
-    for said in ("Yes.", "Yeah, go ahead", "ja", "Okay!"):
-      self.assertIs(voice.verdict(said), True, said)
-    for said in ("No.", "stop", "Nein.", "never mind"):
-      self.assertIs(voice.verdict(said), False, said)
-    for said in ("No, put it in Downloads", "yesterday's notes", "jagged", "open the browser"):
-      self.assertIsNone(voice.verdict(said), said)
+    for said in ("Yes.", "Yeah, go ahead", "Okay!", "Yes please.", "okay thanks", "please do"):
+      self.assertIs(words.verdict(said, "en"), True, said)
+    for said in ("No.", "stop", "never mind", "No, thank you.", "Don’t do it!", "please stop", "no no no"):
+      self.assertIs(words.verdict(said, "en"), False, said)
+    for said in ("No, put it in Downloads", "yesterday's notes", "jagged", "open the browser", ""):
+      self.assertIsNone(words.verdict(said, "en"), said)
+      self.assertFalse(words.unclear(said), said)
 
   def test_a_yes_with_anything_else_is_none(self):
-    for said in ("Okay, cancel.", "ok wait", "ok no", "Yes, but not the second file.", "sure but use the trash instead",
-                 "ja aber nicht alle", "yes what does it delete", "do it later", ""):
-      self.assertIsNone(voice.verdict(said), said)
-    for said in ("No, thank you.", "Don’t do it!", "please stop", "no no no", "hör auf"):
-      self.assertIs(voice.verdict(said), False, said)
-    for said in ("Yes please.", "okay danke", "please do"):
-      self.assertIs(voice.verdict(said), True, said)
+    for said, lang in (("Okay, cancel.", "en"), ("ok wait", "en"), ("ok no", "en"), ("Yes, but not the second file.", "en"), ("do it later", "en"),
+                       ("sure but use the trash instead", "en"), ("yes what does it delete", "en"), ("ja aber nicht alle", "de"),
+                       ("Oui, mais pas le deuxième", "fr"), ("Tak, ale nie wszystkie", "pl"), ("はい、でも二つ目は残して", "ja"),
+                       ("हाँ लेकिन दूसरी नहीं", "hi"), ("Да, но не всё", "ru"), ("네 근데 하나만", "ko")):
+      self.assertIsNone(words.verdict(said, lang), said)
 
   def test_every_language_can_say_yes_and_no(self):
-    for said in ("Oui, merci.", "¡Sí!", "Tak, proszę.", "Да, пожалуйста.", "Ναι.", "Evet, tamam.", "نعم، شكرًا.", "हाँ।", "जी हाँ", "はい、お願いします。",
-                 "はいお願いします", "네, 해주세요.", "Được rồi.", "Ja tak", unicodedata.normalize("NFD", "Được")):
-      self.assertIs(voice.verdict(said), True, said)
-    for said in ("Non merci.", "Nej tak.", "İptal!", "Нет.", "Όχι!", "لا، شكرًا", "नहीं।", "जी नहीं, धन्यवाद", "いいえ、結構です。", "아니요.", "Không, cảm ơn."):
-      self.assertIs(voice.verdict(said), False, said)
-    for said in ("Oui, mais pas le deuxième", "Tak, ale nie wszystkie", "はい、でも二つ目は残して", "हाँ लेकिन दूसरी नहीं", "Да, но не всё", "네 근데 하나만", "Thanks."):
-      self.assertIsNone(voice.verdict(said), said)
+    for said, lang in (("Ja, danke.", "de"), ("Oui, merci.", "fr"), ("¡Sí!", "es-MX"), ("Tak, proszę.", "pl"), ("Да, пожалуйста.", "ru"), ("ΝΑΙ.", "el"),
+                       ("Evet, tamam.", "tr"), ("نعم، شكرًا.", "ar"), ("हाँ।", "hi"), ("जी हाँ", "hi"), ("はい、お願いします。", "ja"), ("はいお願いします", "ja"),
+                       ("네, 해주세요.", "ko"), (unicodedata.normalize("NFD", "Được rồi."), "vi"), ("Ja tak", "da"), ("Ja tack", "sv")):
+      self.assertIs(words.verdict(said, lang), True, said)
+    for said in ("Nein.", "hör auf", "Non merci.", "Nej tak.", "İptal!", "HAYIR", "Нет.", "Όχι!", "لا، شكرًا", "नहीं।", "जी नहीं, धन्यवाद", "いいえ、結構です。",
+                 "아니요.", "Không, cảm ơn."):
+      for lang in words.ANSWERS:
+        self.assertIs(words.verdict(said, lang), False, (said, lang))
+
+  def test_a_yes_counts_only_in_the_language_of_the_question(self):
+    # Danish thanks is Polish for yes.
+    self.assertIs(words.verdict("Tak.", "pl"), True)
+    for said, lang in (("Tak.", "da"), ("tak tak", "da"), ("Tak.", "en"), ("Ja.", "en"), ("Ya.", "es"), ("Yes.", "da"), ("Да.", "en"), ("Tak.", "zh-CN")):
+      self.assertIsNone(words.verdict(said, lang), (said, lang))
+      self.assertTrue(words.unclear(said), said)
+
+  def test_thanks_and_politeness_are_never_a_yes(self):
+    for said in (words.POLITE + "|" + words.UNCLEAR).split("|"):
+      self.assertTrue(words.unclear(said), said)
+      for lang in words.ANSWERS:
+        if (said, lang) != ("tak", "pl"):
+          self.assertIsNot(words.verdict(said, lang), True, (said, lang))
 
   def test_no_word_is_both_yes_and_no(self):
     for lang, (yes, no) in words.ANSWERS.items():
       for word in yes.split("|"):
-        self.assertIs(voice.verdict(word), True, (lang, word))
+        self.assertIs(words.verdict(word, lang), True, (lang, word))
       for word in no.split("|"):
-        self.assertIs(voice.verdict(word), False, (lang, word))
+        self.assertIs(words.verdict(word, lang), False, (lang, word))
 
   def test_a_word_over_and_over_is_decided_at_once(self):
-    said = {word for both in words.ANSWERS.values() for part in both for word in part.split("|")} | set(words.POLITE.split("|")) | {"stop", "ok", "please do"}
     began = time.monotonic()
-    for word in said:
-      self.assertIsNone(voice.verdict(f"{word} " * 200 + "x"), word)
-    self.assertLess(time.monotonic() - began, 20)
+    for word in ("yes", "please do", "tak", "जी हाँ", "thank you", "stop"):
+      self.assertIsNone(words.verdict(f"{word} " * 2000 + "x", "en"), word)
+    self.assertLess(time.monotonic() - began, 10)
 
 
 class Translations(unittest.TestCase):
@@ -89,9 +102,11 @@ class Translations(unittest.TestCase):
         self.assertEqual(text.count("%1"), english[key].count("%1"), (lang, key))
       self.assertIn(texts["permissions.auto"], texts["error.cantask"], lang)
       self.assertIn(texts["stop"], texts["error.silent"], lang)
-      self.assertIs(voice.verdict(texts["allow"]), True, lang)
+      self.assertIs(words.verdict(texts["allow"], lang), True, lang)
+      # What the bubble asks for is what counts.
+      self.assertIn(words.ANSWERS[lang.split("-")[0]][0].split("|")[0], texts["phase.asking"], lang)
       for key in ("deny", "stop", "cancel"):
-        self.assertIs(voice.verdict(texts[key]), False, (lang, key))
+        self.assertIs(words.verdict(texts[key], lang), False, (lang, key))
     for lang in speaker.LANGUAGES - {"en"}:
       for table in (words.ANSWERS, words.DOT, words.LINK):
         self.assertIn(lang, table)
@@ -485,6 +500,26 @@ class Conversation(unittest.TestCase):
     self.listen()
     self.spoken("yes")
     agent.answer.assert_called_once_with("second", True, None)
+
+  def test_thanks_or_a_yes_in_another_language_leaves_the_question_open(self):
+    agent, self.voice.busy, self.voice.asks = self.voice.agent, True, ["r"]
+    for lang, said in (("da", "Tak."), ("da", "Mange tak"), ("da", "Yes."), ("en", "Tak."), ("en", "Thank you."), ("en", "ja"), ("es-MX", "ya"), ("vi", "Dạ")):
+      agent.answer.reset_mock()
+      self.out.clear()
+      self.voice.asks = ["r"]
+      self.voice.on_command({"do": "language", "lang": lang})
+      self.listen()
+      self.spoken(said)
+      self.assertNotIn(True, [call.args[1] for call in agent.answer.call_args_list], (lang, said))
+      if said != "Mange tak":
+        agent.answer.assert_not_called()
+        self.assertEqual((self.voice.asks, self.errors()[-1]), (["r"], "unclear"), (lang, said))
+      agent.prompt.assert_not_called()
+    self.voice.asks = ["r"]
+    self.voice.on_command({"do": "language", "lang": "da"})
+    self.listen()
+    self.spoken("Ja tak.")
+    agent.answer.assert_called_once_with("r", True, None)
 
   def test_a_late_stop_still_stops(self):
     agent, self.voice.busy = self.voice.agent, True

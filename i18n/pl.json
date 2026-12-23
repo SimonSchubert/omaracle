@@ -32,6 +32,7 @@
   "error.backend": "Agent głosowy nieoczekiwanie się zatrzymał",
   "error.speech": "Odpowiedzi nie można już czytać na głos, być może od aktualizacji systemu. Uruchom ponownie setup-speech.sh z folderu wtyczki.%1",
   "error.late": "To pytanie pojawiło się w trakcie Twojej wypowiedzi. Odpowiedz na nie teraz: tak lub nie.%1",
+  "error.unclear": "To nie było wyraźne tak. Powiedz tak lub nie albo użyj przycisków.%1",
   "error.typed": "Jedno pytanie czeka na odpowiedź. Odpowiedz głosem lub przyciskami; tekst z innych programów nie może na nie odpowiedzieć.%1",
   "error.locked": "Gdy ekran jest zablokowany, nic się nie dzieje.%1",
   "error.silent": "Agent od dłuższej chwili milczy. Może nadal pracuje; powiedz „zatrzymaj”, aby go zakończyć.%1",

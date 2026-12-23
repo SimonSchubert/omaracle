@@ -32,6 +32,7 @@
   "error.backend": "O agente de voz parou inesperadamente",
   "error.speech": "Não é mais possível ler as respostas em voz alta, talvez desde uma atualização do sistema. Execute setup-speech.sh de novo na pasta do plugin.%1",
   "error.late": "Essa pergunta surgiu enquanto você falava. Responda agora com sim ou não.%1",
+  "error.unclear": "Isso não foi um sim claro. Diga sim ou não, ou use os botões.%1",
   "error.typed": "Há uma pergunta em aberto. Responda por voz ou com os botões; texto de outros programas não pode respondê-la.%1",
   "error.locked": "Nada é feito enquanto a tela está bloqueada.%1",
   "error.silent": "Faz um tempo que não chega nada do agente. Talvez ele ainda esteja trabalhando; diga “parar” para encerrá-lo.%1",

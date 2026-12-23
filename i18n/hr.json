@@ -32,6 +32,7 @@
   "error.backend": "Glasovni agent neočekivano se zaustavio",
   "error.speech": "Odgovori se više ne mogu čitati naglas, možda zbog ažuriranja sustava. Ponovno pokrenite setup-speech.sh iz mape dodatka.%1",
   "error.late": "To je pitanje stiglo dok ste govorili. Odgovorite na njega sada s da ili ne.%1",
+  "error.unclear": "To nije bilo jasno da. Recite da ili ne ili upotrijebite gumbe.%1",
   "error.typed": "Jedno pitanje čeka odgovor. Odgovorite glasom ili gumbima; tekst iz drugih programa ne može odgovoriti na njega.%1",
   "error.locked": "Ništa se ne radi dok je zaslon zaključan.%1",
   "error.silent": "Agent se već neko vrijeme ne javlja. Možda još radi; recite „zaustavi” da ga prekinete.%1",

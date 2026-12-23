@@ -53,8 +53,8 @@ says that replies can't be read aloud anymore, which happens when a system updat
 Omaracle follows the language chosen under Setup › Region › Language: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch,
 English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian,
 Lithuanian, Polish, Portuguese (Portugal and Brazil), Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish,
-Ukrainian and Vietnamese. These are the languages Supertonic 3 speaks; in others Omaracle's own text stays English. You can
-answer its questions with yes or no in any of them. Corrections are welcome: the texts are in `i18n`, the yes and no in `words.py`.
+Ukrainian and Vietnamese. These are the languages Supertonic 3 speaks; in others Omaracle's own text stays English. Answer
+its questions with yes or no in the language they are asked in. Corrections are welcome: the texts are in `i18n`, the yes and no in `words.py`.
 
 ## Agents
 
@@ -115,7 +115,7 @@ defaults until you choose "custom", which offers the installed ones that Omaracl
   `omarchy agent`; what Claude and Grok won't decide they ask you, while Codex has it reviewed by another model. Pi, OpenCode
   and Kilo mostly just do it. "Before every change" in the settings has all of these ask you first. If you change that while
   one of them works, it counts from your next request; with Claude, at once.
-- Only a plain yes allows something, only this once, and only what was already asked when you began to talk. What is too long
+- Only a plain yes in the language of the question allows something, not thanks or a yes in another language, only this once, and only what was already asked when you began to talk. What is too long
   to show is refused.
 - "Never" in the settings, or "always allow" on a question, allows everything any agent asks from then on, until you change
   it back: also deleting files, and what is too long to show.

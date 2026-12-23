@@ -32,6 +32,7 @@
   "error.backend": "Agen suara berhenti tiba-tiba",
   "error.speech": "Jawaban tidak bisa dibacakan lagi, mungkin sejak pembaruan sistem. Jalankan lagi setup-speech.sh dari folder plugin.%1",
   "error.late": "Pertanyaan itu muncul saat Anda bicara. Jawab sekarang dengan ya atau tidak.%1",
+  "error.unclear": "Itu bukan ya yang jelas. Katakan ya atau tidak, atau gunakan tombol.%1",
   "error.typed": "Ada pertanyaan yang menunggu jawaban. Jawab dengan suara atau tombol; teks dari program lain tidak bisa menjawabnya.%1",
   "error.locked": "Tidak ada yang dilakukan selama layar terkunci.%1",
   "error.silent": "Sudah beberapa saat tidak ada kabar dari agen. Mungkin ia masih bekerja; katakan “hentikan” untuk mengakhirinya.%1",

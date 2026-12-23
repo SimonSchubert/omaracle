@@ -32,6 +32,7 @@
   "error.backend": "A hangügynök váratlanul leállt",
   "error.speech": "A válaszok már nem olvashatók fel, talán egy rendszerfrissítés óta. Futtasd újra a setup-speech.sh fájlt a bővítmény mappájából.%1",
   "error.late": "Ez a kérdés beszéd közben érkezett. Válaszolj rá most igennel vagy nemmel.%1",
+  "error.unclear": "Ez nem volt egyértelmű igen. Mondj igent vagy nemet, vagy használd a gombokat.%1",
   "error.typed": "Egy kérdés válaszra vár. Válaszolj hanggal vagy a gombokkal; más programok szövege nem válaszolhat rá.%1",
   "error.locked": "Amíg a képernyő zárolva van, nem történik semmi.%1",
   "error.silent": "Az ügynök egy ideje nem adott jelet. Lehet, hogy még dolgozik; a befejezéséhez mondd: „leállítás”.%1",

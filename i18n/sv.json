@@ -32,6 +32,7 @@
   "error.backend": "Röstagenten stoppades oväntat",
   "error.speech": "Svar kan inte längre läsas upp, kanske sedan en systemuppdatering. Kör setup-speech.sh från pluginets mapp igen.%1",
   "error.late": "Den frågan kom medan du pratade. Säg ja eller nej till den nu.%1",
+  "error.unclear": "Det var inget tydligt ja. Säg ja eller nej, eller använd knapparna.%1",
   "error.typed": "En fråga väntar på svar. Svara med rösten eller knapparna; text från andra program kan inte besvara den.%1",
   "error.locked": "Inget görs medan skärmen är låst.%1",
   "error.silent": "Agenten har varit tyst ett tag. Den kanske fortfarande arbetar; säg ”stoppa” för att avsluta den.%1",

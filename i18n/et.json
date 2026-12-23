@@ -32,6 +32,7 @@
   "error.backend": "Hääleagent peatus ootamatult",
   "error.speech": "Vastuseid ei saa enam ette lugeda, võib-olla süsteemiuuenduse tõttu. Käivita pistikprogrammi kaustast uuesti setup-speech.sh.%1",
   "error.late": "See küsimus tuli sinu rääkimise ajal. Vasta sellele nüüd jah või ei.%1",
+  "error.unclear": "See polnud selge jah. Ütle jah või ei või kasuta nuppe.%1",
   "error.typed": "Üks küsimus ootab vastust. Vasta häälega või nuppudega; teiste programmide tekst sellele vastata ei saa.%1",
   "error.locked": "Kuni ekraan on lukus, ei tehta midagi.%1",
   "error.silent": "Agendist pole mõnda aega midagi kuulda olnud. Võib-olla ta veel töötab; lõpetamiseks ütle „peata“.%1",

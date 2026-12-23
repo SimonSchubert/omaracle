@@ -32,6 +32,7 @@
   "error.backend": "Der Sprachagent wurde unerwartet beendet",
   "error.speech": "Antworten lassen sich nicht mehr vorlesen, vielleicht seit einem Systemupdate. Starte setup-speech.sh im Ordner des Plugins noch einmal.%1",
   "error.late": "Diese Frage kam, während du gesprochen hast. Sag jetzt Ja oder Nein dazu.%1",
+  "error.unclear": "Das war kein klares Ja. Sag Ja oder Nein oder nimm die Knöpfe.%1",
   "error.typed": "Eine Frage ist offen. Beantworte sie mit der Stimme oder den Knöpfen; Text von anderen Programmen kann sie nicht beantworten.%1",
   "error.locked": "Solange der Bildschirm gesperrt ist, passiert nichts.%1",
   "error.silent": "Vom Agenten kam länger nichts. Vielleicht arbeitet er noch; sag „stopp“, um ihn zu beenden.%1",

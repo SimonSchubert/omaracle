@@ -32,6 +32,7 @@
   "error.backend": "Ääniagentti pysähtyi odottamatta",
   "error.speech": "Vastauksia ei voi enää lukea ääneen, ehkä järjestelmäpäivityksen jälkeen. Suorita setup-speech.sh uudelleen lisäosan kansiosta.%1",
   "error.late": "Kysymys tuli, kun puhuit. Vastaa siihen nyt kyllä tai ei.%1",
+  "error.unclear": "Se ei ollut selvä kyllä. Sano kyllä tai ei, tai käytä painikkeita.%1",
   "error.typed": "Kysymys odottaa vastausta. Vastaa äänellä tai painikkeilla; muiden ohjelmien teksti ei kelpaa vastaukseksi.%1",
   "error.locked": "Mitään ei tehdä, kun näyttö on lukittu.%1",
   "error.silent": "Agentista ei ole kuulunut hetkeen. Se saattaa yhä työskennellä; lopeta se sanomalla ”pysäytä”.%1",

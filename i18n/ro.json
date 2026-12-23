@@ -32,6 +32,7 @@
   "error.backend": "Agentul vocal s-a oprit neașteptat",
   "error.speech": "Răspunsurile nu mai pot fi citite cu voce tare, poate de la o actualizare a sistemului. Rulează din nou setup-speech.sh din dosarul pluginului.%1",
   "error.late": "Întrebarea a apărut în timp ce vorbeai. Răspunde acum cu da sau nu.%1",
+  "error.unclear": "Nu a fost un da clar. Spune da sau nu ori folosește butoanele.%1",
   "error.typed": "O întrebare așteaptă răspuns. Răspunde cu vocea sau cu butoanele; textul din alte programe nu poate răspunde.%1",
   "error.locked": "Nu se face nimic cât timp ecranul este blocat.%1",
   "error.silent": "Agentul nu a mai dat niciun semn de ceva vreme. Poate încă lucrează; spune „oprește” ca să îl închei.%1",

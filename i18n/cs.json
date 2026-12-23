@@ -32,6 +32,7 @@
   "error.backend": "Hlasový agent se nečekaně zastavil",
   "error.speech": "Odpovědi už nelze číst nahlas, možná kvůli aktualizaci systému. Spusťte znovu setup-speech.sh ze složky pluginu.%1",
   "error.late": "Tato otázka přišla, když jste mluvili. Odpovězte na ni teď ano nebo ne.%1",
+  "error.unclear": "To nebylo jasné ano. Řekněte ano nebo ne, nebo použijte tlačítka.%1",
   "error.typed": "Jedna otázka čeká na odpověď. Odpovězte hlasem nebo tlačítky; text z jiných programů na ni odpovědět nemůže.%1",
   "error.locked": "Dokud je obrazovka zamčená, nic se neprovádí.%1",
   "error.silent": "Agent se už chvíli neozval. Možná ještě pracuje; ukončíte ho slovem „zastavit“.%1",

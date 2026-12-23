@@ -32,6 +32,7 @@
   "error.backend": "Balss aģents negaidīti apstājās",
   "error.speech": "Atbildes vairs nevar nolasīt balsī, iespējams, sistēmas atjauninājuma dēļ. Vēlreiz palaidiet setup-speech.sh no spraudņa mapes.%1",
   "error.late": "Šis jautājums parādījās, kamēr runājāt. Tagad atbildiet uz to ar jā vai nē.%1",
+  "error.unclear": "Tas nebija skaidrs jā. Sakiet jā vai nē vai izmantojiet pogas.%1",
   "error.typed": "Viens jautājums gaida atbildi. Atbildiet ar balsi vai pogām; citu programmu teksts uz to atbildēt nevar.%1",
   "error.locked": "Kamēr ekrāns ir bloķēts, nekas netiek darīts.%1",
   "error.silent": "Aģents jau kādu laiku klusē. Varbūt tas vēl strādā; sakiet “apturēt”, lai to beigtu.%1",

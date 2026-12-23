@@ -32,6 +32,7 @@
   "error.backend": "L’agent vocal s’est arrêté de façon inattendue",
   "error.speech": "Les réponses ne peuvent plus être lues à voix haute, peut-être depuis une mise à jour du système. Relancez setup-speech.sh depuis le dossier du plugin.%1",
   "error.late": "Cette question est arrivée pendant que vous parliez. Répondez-y maintenant par oui ou non.%1",
+  "error.unclear": "Ce n’était pas un oui clair. Dites oui ou non, ou utilisez les boutons.%1",
   "error.typed": "Une question est en attente. Répondez-y à la voix ou avec les boutons ; un texte venant d’un autre programme ne peut pas y répondre.%1",
   "error.locked": "Rien ne se fait tant que l’écran est verrouillé.%1",
   "error.silent": "L’agent ne donne plus de nouvelles depuis un moment. Il travaille peut-être encore ; dites « arrêter » pour l’interrompre.%1",

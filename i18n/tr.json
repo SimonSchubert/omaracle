@@ -32,6 +32,7 @@
   "error.backend": "Sesli ajan beklenmedik şekilde durdu",
   "error.speech": "Yanıtlar artık sesli okunamıyor, belki bir sistem güncellemesinden beri. Eklentinin klasöründen setup-speech.sh dosyasını yeniden çalıştırın.%1",
   "error.late": "Bu soru siz konuşurken geldi. Şimdi evet veya hayır deyin.%1",
+  "error.unclear": "Bu net bir evet değildi. Evet veya hayır deyin ya da düğmeleri kullanın.%1",
   "error.typed": "Yanıt bekleyen bir soru var. Sesle veya düğmelerle yanıtlayın; başka programlardan gelen metin onu yanıtlayamaz.%1",
   "error.locked": "Ekran kilitliyken hiçbir şey yapılmaz.%1",
   "error.silent": "Ajandan bir süredir ses çıkmıyor. Hâlâ çalışıyor olabilir; sonlandırmak için “durdur” deyin.%1",

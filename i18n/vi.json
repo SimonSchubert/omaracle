@@ -32,6 +32,7 @@
   "error.backend": "Agent giọng nói đã dừng đột ngột",
   "error.speech": "Không thể đọc to câu trả lời nữa, có thể là từ một lần cập nhật hệ thống. Hãy chạy lại setup-speech.sh từ thư mục của plugin.%1",
   "error.late": "Câu hỏi đó xuất hiện khi bạn đang nói. Hãy trả lời có hoặc không ngay bây giờ.%1",
+  "error.unclear": "Đó chưa phải là câu “có” rõ ràng. Hãy nói có hoặc không, hoặc dùng các nút.%1",
   "error.typed": "Có một câu hỏi đang chờ. Hãy trả lời bằng giọng nói hoặc bằng nút; văn bản từ chương trình khác không thể trả lời câu hỏi này.%1",
   "error.locked": "Không có gì được thực hiện khi màn hình đang khóa.%1",
   "error.silent": "Đã một lúc không có gì từ agent. Có thể agent vẫn đang làm việc; hãy nói “dừng” để kết thúc.%1",

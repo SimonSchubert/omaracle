@@ -32,6 +32,7 @@
   "error.backend": "De spraakagent is onverwacht gestopt",
   "error.speech": "Antwoorden kunnen niet meer worden voorgelezen, misschien sinds een systeemupdate. Voer setup-speech.sh opnieuw uit vanuit de map van de plugin.%1",
   "error.late": "Die vraag kwam terwijl je aan het praten was. Zeg er nu ja of nee op.%1",
+  "error.unclear": "Dat was geen duidelijk ja. Zeg ja of nee, of gebruik de knoppen.%1",
   "error.typed": "Er staat een vraag open. Beantwoord die met je stem of met de knoppen; tekst uit andere programma’s kan dat niet.%1",
   "error.locked": "Er gebeurt niets zolang het scherm vergrendeld is.%1",
   "error.silent": "Al een tijdje niets van de agent gehoord. Misschien werkt hij nog; zeg ‘stop’ om hem te beëindigen.%1",

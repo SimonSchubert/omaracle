@@ -211,6 +211,7 @@ Item {
     onStarted: {
       ready = true
       if (root.locked) root.tell({ do: "lock", locked: true })
+      root.tell({ do: "language", lang: Commons.I18n.language })
       var commands = root.waiting
       root.waiting = []
       for (var i = 0; i < commands.length; i++) root.tell(commands[i])
@@ -237,6 +238,11 @@ Item {
     target: Commons.Color
     function onAccentChanged() { palette.reload() }
     function onBackgroundChanged() { palette.reload() }
+  }
+
+  Connections {
+    target: Commons.I18n
+    function onLanguageChanged() { if (backend.ready) root.tell({ do: "language", lang: Commons.I18n.language }) }
   }
 
   Bubble { id: bubble; voice: root }

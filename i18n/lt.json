@@ -32,6 +32,7 @@
   "error.backend": "Balso agentas netikėtai sustojo",
   "error.speech": "Atsakymų nebegalima skaityti balsu, galbūt dėl sistemos atnaujinimo. Dar kartą paleiskite setup-speech.sh iš papildinio aplanko.%1",
   "error.late": "Šis klausimas atsirado jums kalbant. Dabar atsakykite į jį taip arba ne.%1",
+  "error.unclear": "Tai nebuvo aiškus taip. Sakykite taip arba ne arba naudokite mygtukus.%1",
   "error.typed": "Vienas klausimas laukia atsakymo. Atsakykite balsu arba mygtukais; kitų programų tekstas į jį atsakyti negali.%1",
   "error.locked": "Kol ekranas užrakintas, nieko nedaroma.%1",
   "error.silent": "Agentas jau kurį laiką tyli. Galbūt jis dar dirba; pasakykite „sustabdyti“, kad jį užbaigtumėte.%1",

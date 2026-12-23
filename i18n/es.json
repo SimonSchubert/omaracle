@@ -32,6 +32,7 @@
   "error.backend": "El agente de voz se detuvo inesperadamente",
   "error.speech": "Ya no se pueden leer las respuestas en voz alta, quizá desde una actualización del sistema. Vuelve a ejecutar setup-speech.sh desde la carpeta del plugin.%1",
   "error.late": "Esa pregunta llegó mientras hablabas. Respóndela ahora con sí o no.%1",
+  "error.unclear": "Eso no fue un sí claro. Di sí o no, o usa los botones.%1",
   "error.typed": "Hay una pregunta abierta. Respóndela con la voz o con los botones; el texto de otros programas no puede responderla.%1",
   "error.locked": "No se hace nada mientras la pantalla está bloqueada.%1",
   "error.silent": "Hace rato que no llega nada del agente. Quizá siga trabajando; di «detener» para terminarlo.%1",

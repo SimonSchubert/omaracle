@@ -32,6 +32,7 @@
   "error.backend": "Stemmeagenten stoppede uventet",
   "error.speech": "Svar kan ikke længere læses højt, måske siden en systemopdatering. Kør setup-speech.sh fra pluginets mappe igen.%1",
   "error.late": "Det spørgsmål kom, mens du talte. Sig ja eller nej til det nu.%1",
+  "error.unclear": "Det var ikke et klart ja. Sig ja eller nej, eller brug knapperne.%1",
   "error.typed": "Et spørgsmål er åbent. Svar med stemmen eller knapperne; tekst fra andre programmer kan ikke besvare det.%1",
   "error.locked": "Der sker ikke noget, så længe skærmen er låst.%1",
   "error.silent": "Agenten har været stille et stykke tid. Den arbejder måske stadig; sig “stop” for at afslutte den.%1",

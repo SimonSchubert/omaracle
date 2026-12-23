@@ -32,6 +32,7 @@
   "error.backend": "L’agente vocale si è fermato inaspettatamente",
   "error.speech": "Le risposte non possono più essere lette ad alta voce, forse dopo un aggiornamento del sistema. Esegui di nuovo setup-speech.sh dalla cartella del plugin.%1",
   "error.late": "Quella domanda è arrivata mentre parlavi. Rispondi ora sì o no.%1",
+  "error.unclear": "Non era un sì chiaro. Di’ sì o no, oppure usa i pulsanti.%1",
   "error.typed": "C’è una domanda aperta. Rispondi a voce o con i pulsanti; il testo di altri programmi non può rispondere.%1",
   "error.locked": "Non si fa nulla finché lo schermo è bloccato.%1",
   "error.silent": "Dall’agente non arriva nulla da un po’. Forse sta ancora lavorando; di’ «ferma» per terminarlo.%1",
