@@ -96,6 +96,8 @@ Point at the orb and choose "settings": the shortcut, the agent and the dictatio
 its speed, the size of the orb, whether the agent asks only when unsure or before every change, and the folder it starts in. A new folder
 or another agent starts a new conversation.
 
+The settings also control how the orb hides (`5 seconds`, `10 seconds`, a custom delay, or never), permission replies (`hold / say` or hands-free), and whether Omaracle opens a short listening window after an assistant asks a normal question.
+
 They are saved in `~/.config/omaracle/settings.json`, the size and place of the orb in
 `~/.local/state/omaracle-place.json`. The agent and the dictation app follow Omarchy's
 defaults until you choose "custom", which offers the installed ones that Omaracle can use. Omarchy's own defaults stay as they are.

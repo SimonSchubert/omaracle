@@ -232,6 +232,52 @@ Column {
   Choices {
     width: parent.width
     visible: root.voice.canSpeak
+    label: root.strings.t("set.hide")
+    options: [
+      { value: 5, label: root.strings.t("hide.5") },
+      { value: 10, label: root.strings.t("hide.10") },
+      { value: 0, label: root.strings.t("hide.never") }
+    ]
+    value: root.now.hideDelay == null ? 5 : Number(root.now.hideDelay)
+    onPicked: function(value) { root.set("hideDelay", Number(value)) }
+  }
+  Row {
+    width: parent.width
+    visible: root.voice.canSpeak && Number(root.now.hideDelay || 5) !== 5 && Number(root.now.hideDelay || 5) !== 10 && Number(root.now.hideDelay || 5) !== 0
+    spacing: Style.space(8)
+    Text { text: root.strings.t("hide.custom"); color: Commons.Color.muted; font.pixelSize: Style.font.body }
+    TextInput {
+      width: Style.space(72)
+      text: String(root.now.hideDelay || 5)
+      validator: IntValidator { bottom: 1; top: 3600 }
+      onAccepted: root.set("hideDelay", Math.max(1, Math.min(3600, Number(text))))
+    }
+  }
+  Choices {
+    width: parent.width
+    visible: root.voice.canSpeak
+    label: root.strings.t("set.answer")
+    options: [
+      { value: "hold", label: root.strings.t("answer.hold") },
+      { value: "handsfree", label: root.strings.t("answer.handsfree") }
+    ]
+    value: String(root.now.answerMode || "hold")
+    onPicked: function(value) { root.set("answerMode", value) }
+  }
+  Choices {
+    width: parent.width
+    visible: root.voice.canSpeak
+    label: root.strings.t("set.autolistening")
+    options: [
+      { value: true, label: root.strings.t("autolistening.on") },
+      { value: false, label: root.strings.t("autolistening.off") }
+    ]
+    value: root.now.autoListen === false ? false : true
+    onPicked: function(value) { root.set("autoListen", value === true) }
+  }
+  Choices {
+    width: parent.width
+    visible: root.voice.canSpeak
     label: root.strings.t("set.speed")
     options: [0.8, 1, 1.25, 1.5].map(function(v) { return { value: v, label: Commons.I18n.formatNumber(v, v === 1 ? 0 : v === 1.25 ? 2 : 1) + "×" } })
     value: String(root.now.speed)

@@ -32,6 +32,8 @@ Item {
   property bool recording: false
   property var waiting: []
   property bool locked: false
+  property bool dragging: false
+  property bool resizing: false
   // One on each screen's bar.
   property int widgets: 0
 
@@ -62,7 +64,7 @@ Item {
 
   // Behind a locked screen nothing is recorded or read aloud.
   onLockedChanged: {
-    if (locked) { holding = false; heldLong.stop() }
+    if (locked) { holding = false; heldLong.stop(); opened = false }
     if (backend.ready) tell({ do: "lock", locked: locked })
   }
 
@@ -199,6 +201,22 @@ Item {
     interval: Math.min(60000, 6000 + 70 * (root.reply.length + root.notice.length))
     running: root.reading && root.phase === "idle" && !root.speaking && !root.hovered
     onTriggered: root.reading = false
+  }
+
+  readonly property bool canHide: root.opened && !root.locked && root.phase === "idle" && root.ask === null
+    && !root.reading && root.notice === "" && !root.hovered && !root.setting
+    && !root.recording && !root.holding && !root.speaking && !root.streaming
+    && !root.dragging && !root.resizing
+
+  Timer {
+    id: orbHideTimer
+    interval: Number(root.settings.hideDelay || 5) * 1000
+    running: root.canHide && Number(root.settings.hideDelay || 5) > 0
+    repeat: false
+    onTriggered: {
+      root.opened = false
+      root.reading = false
+    }
   }
 
   Process {

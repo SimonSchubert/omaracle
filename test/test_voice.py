@@ -1215,5 +1215,47 @@ class Installed(unittest.TestCase):
       self.assertEqual(command[3], str(voice.SPEECH / "phonon-13.3m-en"))
 
 
+class OrbAndVoiceBehavior(unittest.TestCase):
+  def test_hide_delay_is_valid(self):
+    for value in (0, 5, 10, 37, 3600):
+      self.assertTrue(voice.valid_hide_delay(value))
+    for value in (-1, 3601, 5.5, "5", True, None):
+      self.assertFalse(voice.valid_hide_delay(value))
+
+  def test_answer_mode_is_valid(self):
+    self.assertTrue(voice.valid_answer_mode("hold"))
+    self.assertTrue(voice.valid_answer_mode("handsfree"))
+    self.assertFalse(voice.valid_answer_mode("always"))
+    self.assertFalse(voice.valid_answer_mode(None))
+
+  def test_auto_listen_is_bool(self):
+    self.assertTrue(voice.valid_auto_listen(True))
+    self.assertTrue(voice.valid_auto_listen(False))
+    self.assertFalse(voice.valid_auto_listen("true"))
+
+  def test_assistant_question_detection(self):
+    self.assertTrue(voice.assistant_question("Which one should I choose?"))
+    self.assertTrue(voice.assistant_question("Do you want me to continue"))
+    self.assertTrue(voice.assistant_question("Would you like to allow it?"))
+    self.assertFalse(voice.assistant_question("Done. The file is saved."))
+
+  def test_settings_accept_hide_answer_and_autolisten(self):
+    state = tempfile.TemporaryDirectory()
+    self.addCleanup(state.cleanup)
+    with mock.patch.object(voice, "CONFIG", Path(state.name) / "settings.json"):
+      saved = voice.Settings()
+      self.assertTrue(saved.put(hideDelay=10, answerMode="handsfree", autoListen=True))
+      self.assertEqual((voice.Settings()["hideDelay"], voice.Settings()["answerMode"], voice.Settings()["autoListen"]), (10, "handsfree", True))
+
+  def test_permission_command(self):
+    self.assertEqual(voice.permission_command("allow"), "allow")
+    self.assertEqual(voice.permission_command("yes, please"), "allow")
+    self.assertEqual(voice.permission_command("deny"), "deny")
+    self.assertEqual(voice.permission_command("no"), "deny")
+    self.assertEqual(voice.permission_command("cancel it"), "cancel")
+    self.assertEqual(voice.permission_command("stop"), "cancel")
+    self.assertIsNone(voice.permission_command("put it in Downloads"))
+
+
 if __name__ == "__main__":
   unittest.main()

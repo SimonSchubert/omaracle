@@ -17,6 +17,8 @@ OverlayWindow {
   property int orbSize: Place.SIZE
   readonly property int orbSizes: Place.SIZES.length
   property bool resizing: false
+  onDraggingChanged: if (typeof voice !== "undefined") voice.dragging = dragging
+  onResizingChanged: if (typeof voice !== "undefined") voice.resizing = resizing
   property bool dragging: false
   property bool overBin: false
   property bool near: false
