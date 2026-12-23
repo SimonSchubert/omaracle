@@ -81,6 +81,7 @@ class Agent:
     self.name = name
     self.events = events
     self.permissions = permissions
+    self.began = "manual" if permissions == "manual" else "auto"
     self.folder = folder
     self.resume = resume
     self.session = None
@@ -154,14 +155,18 @@ class Agent:
     self._signal(signal.SIGKILL)
 
   def question(self, ask, step, detail):
-    """Nobody should allow what they can't see."""
+    """Nobody should allow what they can't see, unless they chose to allow everything."""
+    if self.permissions == "never":
+      self.answer(ask, True)
+      return []
     if len(detail) > safe.TEXT:
       self.answer(ask, False, "this is too long to show, do it in smaller steps")
       return []
     return [{"event": "ask", "id": ask, "verb": step[0], "what": step[1], "detail": detail}]
 
   def permit(self, permissions):
-    """Only Claude can change it while it runs. The others are started again before the next request."""
+    """To allow everything works at once. Only Claude can change the rest while it runs, the others are started again before the next request."""
+    self.permissions = "never" if permissions == "never" else self.began
 
   def left_running(self):
     """How many programs it started still run, for an agent that doesn't tell."""
@@ -172,10 +177,14 @@ class Claude(Agent):
   """Claude Code over stream-json both ways, as the Agent SDK does it."""
 
   @staticmethod
+  def mode(permissions):
+    return "manual" if permissions == "manual" else "auto"
+
+  @staticmethod
   def command(permissions, resume=None):
     # `omarchy agent` starts Claude in auto mode too; what auto mode won't decide comes back as a question.
     return ["omarchy-agent-account-exec", "claude", "-p", "--input-format", "stream-json", "--output-format",
-            "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", permissions,
+            "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", Claude.mode(permissions),
             "--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode,CronCreate,ScheduleWakeup",
             "--append-system-prompt", PROMPT] + (["--resume", resume] if resume else [])
 
@@ -188,7 +197,7 @@ class Claude(Agent):
   def permit(self, permissions):
     self.permissions = permissions
     self._send({"type": "control_request", "request_id": f"mode{time.monotonic_ns()}",
-                "request": {"subtype": "set_permission_mode", "mode": permissions}})
+                "request": {"subtype": "set_permission_mode", "mode": self.mode(permissions)}})
 
   def interrupt(self):
     self._send({"type": "control_request", "request_id": f"stop{time.monotonic_ns()}", "request": {"subtype": "interrupt"}})

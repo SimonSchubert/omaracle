@@ -283,6 +283,13 @@ OverlayWindow {
         Button {
           visible: root.voice.ask !== null
           bordered: true
+          text: root.voice.strings.t("allow.always")
+          // The setting "never", which answers this question too.
+          onClicked: root.voice.tell({ do: "set", key: "permissions", value: "never" })
+        }
+        Button {
+          visible: root.voice.ask !== null
+          bordered: true
           text: root.voice.strings.t("deny")
           onClicked: root.voice.tell({ do: "answer", id: root.voice.ask.id, allow: false })
         }

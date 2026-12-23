@@ -156,19 +156,19 @@ Column {
   Choices {
     width: parent.width
     label: root.strings.t("set.permissions")
-    options: ["auto", "manual"].map(function(v) { return { value: v, label: root.strings.t("permissions." + v) } })
+    options: ["never", "auto", "manual"].map(function(v) { return { value: v, label: root.strings.t("permissions." + v) } })
     value: String(root.now.permissions)
     onPicked: function(value) { root.set("permissions", value) }
   }
   Text {
     width: parent.width
-    visible: root.now.permissions === "manual" ? root.now.asks === false : root.now.acts === true
+    visible: root.now.permissions === "never" || (root.now.permissions === "manual" ? root.now.asks === false : root.now.acts === true)
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
     color: Commons.Color.muted
     font.family: Style.font.family
     font.pixelSize: Style.font.body
-    text: root.strings.t(root.now.permissions === "manual" ? "permissions.own" : "permissions.acts").arg(String(root.now.using))
+    text: root.strings.t(root.now.permissions === "never" ? "permissions.all" : root.now.permissions === "manual" ? "permissions.own" : "permissions.acts").replace("%1", String(root.now.using))
   }
   Choices {
     width: parent.width

@@ -76,7 +76,7 @@ With one of the shortcuts above:
 | Click the bar icon | shows the orb and listens; again hides it, and a task goes on. Right-click only shows or hides it |
 | Talk while it works | say "stop", or add something |
 | Leave it working | something long goes on in the background, and it tells you when it's done |
-| Talk when it asks | say yes or no, or what to do instead |
+| Talk when it asks | say yes or no, or what to do instead. The button "always allow" sets "the agent asks" to "never" |
 
 `omarchy-shell omaracle say "<text>"` asks without speaking (like all arguments, other programs can see the text while it runs). It never
 answers a question the agent asked, and does nothing while the screen is locked; `cancel`, `fresh` (new conversation), `mute`, `settings` and
@@ -85,7 +85,7 @@ answers a question the agent asked, and does nothing while the screen is locked;
 ## Settings
 
 Point at the orb and choose "settings": the shortcut, the agent and the dictation app (voice input), whether replies are read aloud, whether they also show as text, the voice and
-its speed, the size of the orb, whether the agent asks only when unsure or before every change, and the folder it starts in. A new folder
+its speed, the size of the orb, whether the agent asks never, only when unsure or before every change, and the folder it starts in. A new folder
 or another agent starts a new conversation.
 
 They are saved in `~/.config/omaracle/settings.json`, the size and place of the orb in
@@ -109,6 +109,8 @@ defaults until you choose "custom", which offers the installed ones that Omaracl
   one of them works, it counts from your next request; with Claude, at once.
 - Only a plain yes allows something, only this once, and only what was already asked when you began to talk. What is too long
   to show is refused.
+- "Never" in the settings, or "always allow" on a question, allows everything any agent asks from then on, until you change
+  it back: also deleting files, and what is too long to show.
 - Omaracle itself sends nothing anywhere. Only `setup-speech.sh` downloads something.
 - It starts with your first request, not with the shell. Turned off or removed, it ends within seconds, together with the agent.
 

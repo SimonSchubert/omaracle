@@ -313,7 +313,7 @@ class Settings:
     "text": lambda v: v in ("always", "unspoken"),
     "voice": lambda v: type(v) is int and 0 <= v < 10,
     "speed": lambda v: type(v) in (int, float) and 0.5 <= v <= 2,
-    "permissions": lambda v: v in ("auto", "manual"),
+    "permissions": lambda v: v in ("never", "auto", "manual"),
     "folder": lambda v: isinstance(v, str) and os.path.isabs(v),
     "muted": lambda v: type(v) is bool,
     # Empty follows Omarchy's default.
@@ -538,6 +538,9 @@ class Voice:
       self.hush()
     elif key == "permissions" and self.agent:
       self.agent.permit(value)
+      if value == "never" and not self.locked:
+        for ask in list(self.asks):
+          self.answer(ask, True)
     elif key in ("voice", "speed") and sample and self.state not in ("listening", "transcribing"):
       self.hush()
       self.say(sample, lang)

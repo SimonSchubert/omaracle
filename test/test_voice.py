@@ -792,6 +792,13 @@ class Conversation(unittest.TestCase):
     self.put("permissions", "manual")
     self.voice.agent.permit.assert_called_once_with("manual")
 
+  def test_always_allow_answers_the_open_questions_and_is_saved(self):
+    self.voice.asks = ["a", "b"]
+    self.put("permissions", "never")
+    self.voice.agent.permit.assert_called_once_with("never")
+    self.assertEqual(self.voice.agent.answer.call_args_list, [mock.call("a", True, None), mock.call("b", True, None)])
+    self.assertEqual(voice.Settings()["permissions"], "never")
+
   def test_a_new_folder_starts_a_new_agent_once_the_old_one_is_done(self):
     old, new = self.voice.agent, str(voice.CONFIG.parent)
     self.put("folder", new)
@@ -942,6 +949,28 @@ class Process(unittest.TestCase):
       "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "x" * (safe.TEXT + 1)}}})
     self.assertEqual(ask, [])
     self.assertEqual(it.sent[-1]["response"]["response"]["behavior"], "deny")
+
+  def test_never_allows_without_a_question(self):
+    it = agent()
+    it.permissions = "never"
+    for command in ("rm old.txt", "x" * (safe.TEXT + 1)):
+      self.assertEqual(it.read({"type": "control_request", "request_id": "r", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": command}}}), [])
+      self.assertEqual(it.sent[-1]["response"]["response"], {"behavior": "allow", "updatedInput": {"command": command}})
+
+  def test_never_starts_claude_in_auto_mode(self):
+    for permissions, mode in (("never", "auto"), ("auto", "auto"), ("manual", "manual")):
+      command = agents.Claude.command(permissions)
+      self.assertEqual(command[command.index("--permission-mode") + 1], mode)
+
+  def test_leaving_never_starts_an_agent_again_only_when_it_has_to(self):
+    it = agent()
+    for began, then, again in (("auto", "auto", False), ("auto", "manual", True), ("manual", "auto", True), ("manual", "manual", False)):
+      it.began = began
+      agents.Agent.permit(it, "never")
+      self.assertEqual(it.permissions, "never")
+      agents.Agent.permit(it, then)
+      self.assertEqual(it.permissions != then, again)
 
   def test_the_backend_cleans_up_when_the_shell_ends_it(self):
     with tempfile.TemporaryDirectory() as folder:
