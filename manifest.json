@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.simonschubert.omaracle",
   "name": "Omaracle",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "Simon Schubert",
   "license": "MIT",
   "description": "Hold a key and talk: an ASCII orb on the edge of your screen listens, gets it done with your default agent and answers out loud.",

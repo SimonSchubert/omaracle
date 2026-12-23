@@ -517,10 +517,8 @@ class Voice:
     if self.settings["muted"] and key == "aloud":
       self.hush()
     elif key == "permissions" and self.agent:
+      # Questions already open still need an answer of their own.
       self.agent.permit(value)
-      if value == "never" and not self.locked:
-        for ask in list(self.asks):
-          self.answer(ask, True)
     elif key in ("voice", "speed") and sample and self.state not in ("listening", "transcribing"):
       self.hush()
       self.say(sample, lang)
@@ -615,6 +613,9 @@ class Voice:
         # It may have been installed again since. If not, it fails at once.
         self.speechless = False
         self.mouth.start()
+      self.tell_settings()
+    elif do == "set" and command.get("key") == "permissions" and command.get("value") == "never" and (self.locked or command.get("confirmed") is not True):
+      # To let every agent do everything, now and later, takes the settings' own confirmation.
       self.tell_settings()
     elif do == "set":
       self.change(str(command.get("key")), command.get("value"), str(command.get("sample") or ""), str(command.get("lang") or self.lang)[:2])

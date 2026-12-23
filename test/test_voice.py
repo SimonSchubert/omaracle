@@ -874,12 +874,30 @@ class Conversation(unittest.TestCase):
     self.put("permissions", "manual")
     self.voice.agent.permit.assert_called_once_with("manual")
 
-  def test_always_allow_answers_the_open_questions_and_is_saved(self):
+  def test_to_allow_everything_takes_its_own_confirmation(self):
+    before = voice.Settings()["permissions"]
     self.voice.asks = ["a", "b"]
-    self.put("permissions", "never")
+    never = {"do": "set", "key": "permissions", "value": "never"}
+    for command in (never, {**never, "confirmed": "yes"}):
+      self.voice.on_command(command)
+    self.voice.on_command({"do": "lock", "locked": True})
+    self.voice.on_command({**never, "confirmed": True})
+    self.voice.on_command({"do": "lock", "locked": False})
+    self.voice.agent.permit.assert_not_called()
+    self.assertEqual(voice.Settings()["permissions"], before)
+    self.voice.on_command({**never, "confirmed": True})
     self.voice.agent.permit.assert_called_once_with("never")
-    self.assertEqual(self.voice.agent.answer.call_args_list, [mock.call("a", True, None), mock.call("b", True, None)])
     self.assertEqual(voice.Settings()["permissions"], "never")
+    # What was already asked is not answered by it.
+    self.voice.agent.answer.assert_not_called()
+    self.assertEqual(self.voice.asks, ["a", "b"])
+
+  def test_allow_is_for_the_one_request_shown(self):
+    self.voice.asks = ["a", "b"]
+    self.voice.on_command({"do": "answer", "id": "a", "allow": True})
+    self.voice.agent.answer.assert_called_once_with("a", True, None)
+    self.assertEqual(self.voice.asks, ["b"])
+    self.assertNotEqual(voice.Settings()["permissions"], "never")
 
   def test_a_new_folder_starts_a_new_agent_once_the_old_one_is_done(self):
     old, new = self.voice.agent, str(voice.CONFIG.parent)

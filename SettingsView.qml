@@ -55,7 +55,18 @@ Column {
     voice.recording = !voice.recording
     if (voice.recording) recorder.forceActiveFocus()
   }
+  // "Never" lets every agent do everything from then on, so it is asked for once more.
+  property bool confirming: false
+  function pickPermissions(value) {
+    confirming = value === "never" && now.permissions !== "never"
+    if (!confirming) set("permissions", value)
+  }
+  function allowEverything() {
+    confirming = false
+    voice.tell({ do: "set", key: "permissions", value: "never", confirmed: true })
+  }
   onVisibleChanged: {
+    confirming = false
     voice.recording = false
     problem = ""
     if (visible) shortcuts(["show"])
@@ -158,11 +169,36 @@ Column {
     label: root.strings.t("set.permissions")
     options: ["never", "auto", "manual"].map(function(v) { return { value: v, label: root.strings.t("permissions." + v) } })
     value: String(root.now.permissions)
-    onPicked: function(value) { root.set("permissions", value) }
+    onPicked: function(value) { root.pickPermissions(value) }
   }
   Text {
     width: parent.width
-    visible: root.now.permissions === "never" || (root.now.permissions === "manual" ? root.now.asks === false : root.now.acts === true)
+    visible: root.confirming
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+    color: Commons.Color.warning
+    font.family: Style.font.family
+    font.pixelSize: Style.font.body
+    text: root.strings.t("permissions.confirm")
+  }
+  Flow {
+    width: parent.width
+    visible: root.confirming
+    spacing: Style.space(8)
+    Button {
+      bordered: true
+      text: root.strings.t("cancel")
+      onClicked: root.confirming = false
+    }
+    Button {
+      bordered: true
+      text: root.strings.t("permissions.confirm.yes")
+      onClicked: root.allowEverything()
+    }
+  }
+  Text {
+    width: parent.width
+    visible: !root.confirming && (root.now.permissions === "never" || (root.now.permissions === "manual" ? root.now.asks === false : root.now.acts === true))
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
     color: Commons.Color.muted
