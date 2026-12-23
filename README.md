@@ -37,10 +37,18 @@ Optional, and offline once installed:
 ~/.config/omarchy/plugins/io.github.simonschubert.omaracle/setup-speech.sh
 ```
 
-This puts Supertonic 3 in `~/.local/share/omaracle` (about 190 MB): the `sherpa-onnx` Python package from PyPI, in a
-virtual environment of its own, and the model from Hugging Face. Versions, sizes and SHA-256 checksums of all of it are fixed
-in [`requirements.txt`](requirements.txt) and the script, which needs no administrator rights and changes nothing else. Run it again when Omaracle
-says that replies can't be read aloud anymore, which happens when a system update brings a new Python version.
+This puts Phonon 13.3m (q8) in `~/.local/share/omaracle/phonon-13.3m-en` (about 23 MB of weights), the 42 English voices from
+`gradium/phonon-voices` (about 11 MB) and a virtual environment of its own with the `ptts` Python package from PyPI. Versions,
+sizes and SHA-256 checksums of all of it are fixed in [`requirements.txt`](requirements.txt) and the script, which needs no
+administrator rights and changes nothing else. The model repos are gated on Hugging Face: accept their terms on their pages and
+sign in with `hf auth login` (or set `HF_TOKEN`). Run it again when Omaracle says that replies can't be read aloud anymore.
+
+The voices are the separate voice models that can be plugged in: the English voices of the `gradium/phonon-voices` catalog,
+15 en-us, 15 en-gb and 12 characters, each about 256 KB. They are installed into `~/.local/share/omaracle/phonon-13.3m-en/voices`,
+under their own names, and can be chosen in Omaracle's settings, which offers them grouped by locale. Only English voices are installed.
+
+The model is under the license [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) on its page, and the voices under
+the license of the `gradium/phonon-voices` repository, Apache-2.0.
 
 ### What it needs
 
@@ -155,5 +163,5 @@ A change to a QML file or to `voice.py` runs after `omarchy restart shell`.
 
 ## License
 
-[MIT](LICENSE). The optional downloads have their own: sherpa-onnx is Apache 2.0, and the Supertonic 3 model is under the
-license [on its page](https://huggingface.co/Supertone/supertonic-3).
+[MIT](LICENSE). The optional downloads have their own: the ptts runtime is MIT OR Apache-2.0, the Phonon model is under the
+license [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) on its page, and the voices are under Apache-2.0.

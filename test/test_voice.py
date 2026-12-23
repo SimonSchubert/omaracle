@@ -673,19 +673,20 @@ class Conversation(unittest.TestCase):
     self.voice.on_command({"do": "set", "key": key, "value": value, "sample": "Hi.", "lang": "en"})
 
   def test_settings_are_saved_and_only_sensible_ones(self):
-    self.put("voice", 7)
+    self.put("voice", "Harper")
     self.put("speed", 1.25)
-    for key, wrong in (("voice", 10), ("voice", True), ("speed", "fast"), ("permissions", "bypassPermissions"), ("folder", "Work"), ("nope", 1)):
+    for key, wrong in (("voice", 7), ("voice", True), ("voice", "Harper!"), ("voice", ""), ("voice", "x" * 65),
+                       ("speed", "fast"), ("permissions", "bypassPermissions"), ("folder", "Work"), ("nope", 1)):
       self.put(key, wrong)
     saved = voice.Settings()
-    self.assertEqual((saved["voice"], saved["speed"], saved["permissions"]), (7, 1.25, "auto"))
+    self.assertEqual((saved["voice"], saved["speed"], saved["permissions"]), ("Harper", 1.25, "auto"))
     self.assertNotIn("nope", saved.values)
 
   def test_a_broken_settings_file_falls_back(self):
     voice.CONFIG.parent.mkdir(parents=True)
     for text in ("{", "[]", "null", '{"voice": 99, "muted": true}'):
       voice.CONFIG.write_text(text)
-      self.assertEqual(voice.Settings()["voice"], 0)
+      self.assertEqual(voice.Settings()["voice"], "Harper")
     self.assertTrue(voice.Settings()["muted"])
 
   def test_a_settings_file_that_cannot_be_read_is_kept(self):
@@ -708,6 +709,7 @@ class Conversation(unittest.TestCase):
     voice.CONFIG.symlink_to(real)
     self.voice.settings = voice.Settings()
     self.assertEqual(self.voice.settings["text"], "always")
+    self.assertEqual(self.voice.settings["voice"], voice.OLD_INDEX[3])
     self.put("speed", 1.5)
     self.assertTrue(voice.CONFIG.is_symlink())
     self.assertEqual(json.loads(real.read_text()), {"voice": 3, "text": "newer", "newkey": "x", "speed": 1.5})
@@ -770,7 +772,7 @@ class Conversation(unittest.TestCase):
     self.assertTrue(self.voice.speaks())
 
   def test_picking_a_voice_plays_a_sample(self):
-    self.put("voice", 3)
+    self.put("voice", "Harper")
     self.voice.mouth.say.assert_called_once_with("Hi.", "en")
 
   def test_always_reads_typed_requests_and_never_mutes(self):
@@ -796,7 +798,7 @@ class Conversation(unittest.TestCase):
     old, new = self.voice.agent, str(voice.CONFIG.parent)
     self.put("folder", new)
     old.folder = "/elsewhere"
-    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(agents, "start") as start:
+    with mock.patch.object(voice, "default_agent", return_value="claude"), mock.patch.object(agents, "trouble", return_value=""), mock.patch.object(agents, "start") as start:
       self.voice.busy = True
       self.voice.said("and this too", self.voice.asks[0] if self.voice.asks else None)
       old.stop.assert_not_called()
@@ -1116,6 +1118,101 @@ class Speech(unittest.TestCase):
     self.assertEqual("".join(parts).replace(" ", ""), text.replace(" ", ""))
     self.assertLessEqual(max(map(len, parts)), speaker.MOST)
     self.assertEqual(speaker.parts("... !", True), [])
+
+
+class VoiceName(unittest.TestCase):
+  def test_valid_names(self):
+    for name in ("Harper", "Alfie", "Captain Silas Blackwater", "A B_c-d", "x" * 64):
+      self.assertTrue(voice.valid_voice(name), name)
+
+  def test_invalid_names(self):
+    for name in (None, 3, True, "", "Harper!", "x" * 65, "Héllo"):
+      self.assertFalse(voice.valid_voice(name), name)
+
+
+class Delta(unittest.TestCase):
+  def test_delta(self):
+    self.assertEqual(speaker.delta(1.0), 0.0)
+    self.assertAlmostEqual(speaker.delta(0.8), 0.25)
+    self.assertEqual(speaker.delta(0.5), 1.0)
+    self.assertEqual(speaker.delta(2.0), -0.5)
+    self.assertAlmostEqual(speaker.delta(1.25), -0.2)
+    self.assertAlmostEqual(speaker.delta(1.5), -1 / 3)
+
+
+class VoiceMigration(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.path = Path(folder.name) / "settings.json"
+    patch = mock.patch.object(voice, "CONFIG", self.path)
+    patch.start()
+    self.addCleanup(patch.stop)
+
+  def test_int_voice_is_migrated(self):
+    self.path.write_text('{"voice": 2}')
+    self.assertEqual(voice.Settings()["voice"], voice.OLD_INDEX[2])
+
+  def test_out_of_range_int_falls_back(self):
+    self.path.write_text('{"voice": 99}')
+    self.assertEqual(voice.Settings()["voice"], "Harper")
+
+  def test_string_voice_is_kept(self):
+    self.path.write_text('{"voice": "Alfie"}')
+    self.assertEqual(voice.Settings()["voice"], "Alfie")
+
+
+class SpeechVoices(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    root = Path(folder.name) / "phonon-13.3m-en"
+    (root / "voices").mkdir(parents=True)
+    for name in ("Alfie", "Harper"):
+      (root / "voices" / (name + ".safetensors")).write_bytes(b"x")
+    (root / "voices.json").write_text(json.dumps([{"name": "Alfie", "gender": "male", "locale": "en-gb"}]))
+    patch = mock.patch.object(voice, "SPEECH", Path(folder.name))
+    patch.start()
+    self.addCleanup(patch.stop)
+
+  def test_voices_are_scanned(self):
+    self.assertEqual(voice.speech_voices(), [{"name": "Alfie", "gender": "male", "locale": "en-gb"}, {"name": "Harper", "gender": None, "locale": None}])
+
+  def test_the_default_voice_is_always_there(self):
+    directory = Path(voice.SPEECH) / "phonon-13.3m-en" / "voices"
+    for path in directory.glob("*.safetensors"):
+      path.unlink()
+    self.assertEqual(voice.speech_voices(), [{"name": "Harper", "gender": None, "locale": None}])
+
+  def test_tell_settings_tells_the_voices(self):
+    told = []
+    v = voice.Voice()
+    v.emit = lambda event, **f: told.append((event, f))
+    v.tell_settings()
+    self.assertIn("voices", [f for event, f in told if event == "settings"][-1])
+
+
+class Installed(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    (Path(folder.name) / "venv" / "bin").mkdir(parents=True)
+    (Path(folder.name) / "venv" / "bin" / "python").touch()
+    (Path(folder.name) / "phonon-13.3m-en").mkdir(parents=True)
+    (Path(folder.name) / "phonon-13.3m-en" / "model.q8.gguf").touch()
+    patch = mock.patch.object(voice, "SPEECH", Path(folder.name))
+    patch.start()
+    self.addCleanup(patch.stop)
+
+  def test_installed(self):
+    self.assertTrue(voice.Mouth.installed())
+
+  def test_start_uses_the_phonon_model_dir(self):
+    with mock.patch.object(voice.subprocess, "Popen") as popen, mock.patch.object(voice.threading, "Thread"):
+      mouth = voice.Mouth(None, {})
+      mouth.start()
+      command = popen.call_args[0][0]
+      self.assertEqual(command[3], str(voice.SPEECH / "phonon-13.3m-en"))
 
 
 if __name__ == "__main__":
