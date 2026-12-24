@@ -50,6 +50,13 @@ def trim(samples, rate, sentence):
   return samples[max(0, loud[0] - rate * 40 // 1000):loud[-1] + rate * (300 if sentence else 150) // 1000]
 
 
+def faster(samples, rate, speed):
+  """The same voice, only faster. Supertonic leaves out words when it's asked to hurry."""
+  done = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", "-af", f"atempo={speed}", "-f", "f32le", "-"],
+                        input=samples.tobytes(), stdout=subprocess.PIPE, check=True, timeout=30).stdout
+  return array.array("f", done)
+
+
 class Speaker:
   def __init__(self, model):
     self.model = Path(model)
@@ -74,10 +81,17 @@ class Speaker:
 
   def make(self, text, lang, voice, speed):
     config = self.generation_config()
-    config.sid, config.speed, config.num_steps = voice, speed, 5
+    config.sid, config.speed, config.num_steps = voice, min(speed, 1), 5
     config.extra = {"lang": lang if lang in LANGUAGES else "en"}
     audio = self.tts.generate(text, config)
-    return trim(array.array("f", audio.samples), audio.sample_rate, text.rstrip()[-1:] in ENDS), audio.sample_rate
+    samples = array.array("f", audio.samples)
+    if speed > 1:
+      try:
+        samples = faster(samples, audio.sample_rate, speed)
+      except (OSError, subprocess.SubprocessError) as e:
+        print(f"speaker: not faster: {e!r}", file=sys.stderr, flush=True)
+    # Last, so that the silence it leaves is as long at every speed: the sound card may drop the end of what has none.
+    return trim(samples, audio.sample_rate, text.rstrip()[-1:] in ENDS), audio.sample_rate
 
   def emit(self, **event):
     print(json.dumps(event), flush=True)

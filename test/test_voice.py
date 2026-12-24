@@ -4,6 +4,7 @@ import os
 import queue
 import re
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1269,6 +1270,24 @@ class Speech(unittest.TestCase):
     self.assertEqual("".join(parts).replace(" ", ""), text.replace(" ", ""))
     self.assertLessEqual(max(map(len, parts)), speaker.MOST)
     self.assertEqual(speaker.parts("... !", True), [])
+
+  def test_a_faster_voice_is_made_from_speech_at_normal_speed(self):
+    rate = 44100
+    raw = [0.0] * (rate // 2) + [0.3 * (-1) ** (i // 50) for i in range(rate)] + [0.0] * (rate // 2)
+    mouth = speaker.Speaker("model")
+    mouth.generation_config, mouth.tts = mock.Mock, mock.Mock()
+    mouth.tts.generate.return_value = mock.Mock(samples=raw, sample_rate=rate)
+    for speed, asked, length in ((0.75, 0.75, 1), (1, 1, 1), (1.25, 1, 0.8), (2, 1, 0.5)):
+      if speed > 1 and not shutil.which("ffmpeg"):
+        continue
+      samples, _ = mouth.make("Done.", "en", 0, speed)
+      self.assertEqual(mouth.tts.generate.call_args[0][1].speed, asked)
+      loud = [i for i, x in enumerate(samples) if abs(x) > speaker.QUIET]
+      self.assertAlmostEqual((loud[-1] - loud[0]) / rate, length, delta=0.05)
+      if speed <= 1.25:
+        self.assertGreater(len(samples) - loud[-1], rate * 0.29)
+    with mock.patch.object(speaker.subprocess, "run", side_effect=FileNotFoundError), mock.patch("sys.stderr"):
+      self.assertGreater(len(mouth.make("Done.", "en", 0, 1.5)[0]), rate)
 
 
 if __name__ == "__main__":

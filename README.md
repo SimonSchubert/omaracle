@@ -46,7 +46,7 @@ says that replies can't be read aloud anymore, which happens when a system updat
 
 - Omarchy 4 (tested with 4.6) with a dictation app chosen under Setup › Defaults › Dictation or in Omaracle's settings: Superwhisper, Voxtype or Hex
 - A default agent, signed in and chosen with `omarchy default agent` or in Omaracle's settings. See [Agents](#agents)
-- `python3` and `pw-record` (PipeWire), which come with Omarchy, and `uv` for the spoken replies
+- `python3`, `pw-record` (PipeWire) and `ffmpeg`, which come with Omarchy, and `uv` for the spoken replies
 
 ## Languages
 
