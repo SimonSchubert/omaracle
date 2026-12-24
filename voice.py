@@ -23,6 +23,7 @@ from pathlib import Path
 
 import agents
 import safe
+import speaker
 import words
 
 RATE = 16000
@@ -62,6 +63,11 @@ ENDING = "|".join(sorted((WORDS + " " + LETTERS).split(), key=len, reverse=True)
 FOLDERS = re.compile(r"(?<![\w/:.~])(?:(?:~|\.{1,2})?(?:/[\w.+@-]+)+/?|(?:[\w.+@-]+/)+[\w.+@-]+\.(?:" + ENDING + r")(?![a-z0-9_]))", re.I)
 FILE = re.compile(r"(?<![\w.])(\.?\w[\w.+-]*)\.(" + ENDING + r")(?![a-z0-9_])", re.I)
 HIDDEN = re.compile(r"(?<![^\s(\"'“„])\.(?=[a-z])", re.I)
+
+
+def base(lang):
+  """The language without its region: "pt" for "pt-BR" and "pt_BR.UTF-8"."""
+  return re.split(r"[-_.@]", lang)[0].lower()
 
 
 def names(text, lang):
@@ -421,7 +427,7 @@ class Voice:
     self.speechless = False
     self.told_speechless = False
     self.aloud = False
-    self.lang = (os.environ.get("LANG") or "en")[:2]
+    self.lang = base(os.environ.get("LANG") or "en")
     # The language the bubble asks in, and the only one a yes counts in.
     self.asks_in = "en"
     self.dictation = ""
@@ -500,6 +506,13 @@ class Voice:
 
   def speaks(self):
     return self.mouth.installed() and not self.speechless and not self.locked and not self.settings["muted"] and (self.aloud or self.settings["aloud"] == "always")
+
+  def aloud_in(self, command, key):
+    """Omaracle's own text and its language, or the English one where the voice doesn't speak the language."""
+    lang = base(str(command.get("lang") or self.lang))
+    if lang in speaker.LANGUAGES:
+      return str(command.get(key) or ""), lang
+    return str(command.get("english") or ""), "en"
 
   def say(self, text, lang):
     self.mouth.say(text, lang)
@@ -618,11 +631,11 @@ class Voice:
       # To let every agent do everything, now and later, takes the settings' own confirmation.
       self.tell_settings()
     elif do == "set":
-      self.change(str(command.get("key")), command.get("value"), str(command.get("sample") or ""), str(command.get("lang") or self.lang)[:2])
+      self.change(str(command.get("key")), command.get("value"), *self.aloud_in(command, "sample"))
     elif do == "speak":
       if self.speaks() and self.asks:
         self.mouth.flush(self.lang)
-        self.say(str(command.get("text") or ""), str(command.get("lang") or self.lang)[:2])
+        self.say(*self.aloud_in(command, "text"))
     elif do == "say" and str(command.get("text") or "").strip():
       # Text from another program never answers a question: only the buttons or the user's voice do.
       if self.locked or self.asks:
@@ -795,7 +808,7 @@ class Voice:
       self.emit("unheard")
       self.settle()
     else:
-      self.aloud, self.lang = True, lang[:2] or self.lang
+      self.aloud, self.lang = True, base(lang) or self.lang
       self.said(text[:safe.TEXT], self.about)
 
   # ---- the agent

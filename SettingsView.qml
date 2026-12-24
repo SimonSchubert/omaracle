@@ -15,7 +15,7 @@ Column {
   readonly property var now: voice.settings
 
   function set(key, value) {
-    voice.tell({ do: "set", key: key, value: value, sample: strings.t("sample"), lang: Commons.I18n.language })
+    voice.tell({ do: "set", key: key, value: value, sample: strings.t("sample"), english: voice.english("sample"), lang: Commons.I18n.language })
   }
   function home(path) {
     var base = Quickshell.env("HOME")

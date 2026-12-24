@@ -113,10 +113,13 @@ Item {
     tell({ do: "say", text: text })
   }
 
-  function stepText(verb, what) {
+  function stepKey(verb) {
     var known = ["run", "read", "write", "edit", "delete", "search", "web", "subtask"]
-    return strings.t("step." + (known.indexOf(verb) >= 0 ? verb : "tool")).arg(what)
+    return "step." + (known.indexOf(verb) >= 0 ? verb : "tool")
   }
+  function stepText(verb, what) { return strings.t(stepKey(verb)).arg(what) }
+  // Read aloud in the languages the voice doesn't speak.
+  function english(key) { return String(strings.englishStrings[key] || "") }
 
   function take(line) {
     var e
@@ -149,7 +152,8 @@ Item {
       break
     case "ask":
       asks = asks.concat([e])
-      tell({ do: "speak", text: strings.t("ask").arg(stepText(String(e.verb), String(e.what))), lang: Commons.I18n.language })
+      tell({ do: "speak", text: strings.t("ask").arg(stepText(String(e.verb), String(e.what))),
+             english: english("ask").arg(english(stepKey(String(e.verb))).arg(String(e.what))), lang: Commons.I18n.language })
       open()
       break
     case "unask": asks = asks.filter(function(a) { return a.id !== e.id }); break

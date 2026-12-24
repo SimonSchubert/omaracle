@@ -93,14 +93,24 @@ class Translations(unittest.TestCase):
     folder = Path(__file__).parent.parent / "i18n"
     english = json.loads((folder / "en.json").read_text())
     catalogs = {path.stem: json.loads(path.read_text()) for path in folder.glob("*.json")}
-    # As many as the voice speaks; Brazil has its own beside Portugal's.
-    self.assertEqual(set(catalogs), speaker.LANGUAGES | {"pt-BR"})
+    # All of Omarchy's; Brazil has its own beside Portugal's, and Mexico's is "es".
+    unspoken = set("bn ca fa fil ga he is ms no si sr sw ta th ur uz zh-CN zh-TW".split())
+    self.assertEqual(set(catalogs), speaker.LANGUAGES | {"pt-BR"} | unspoken)
     for lang, texts in catalogs.items():
       self.assertEqual(list(texts), list(english), lang)
       for key, text in texts.items():
         self.assertTrue(text.strip(), (lang, key))
         self.assertEqual(text.count("%1"), english[key].count("%1"), (lang, key))
       self.assertIn(texts["permissions.auto"], texts["error.cantask"], lang)
+      if lang in unspoken:
+        # The question is read aloud in English and answered in it.
+        for key in ("phase.asking", "error.late", "error.unclear"):
+          for answer in ("yes", "no"):
+            self.assertRegex(texts[key], rf"(?<![A-Za-z]){answer}(?![A-Za-z])", (lang, key))
+        self.assertIn("stop", texts["error.silent"], lang)
+        self.assertIs(words.verdict("Yes.", lang), True, lang)
+        self.assertIs(words.verdict("No.", lang), False, lang)
+        continue
       self.assertIn(texts["stop"], texts["error.silent"], lang)
       self.assertIs(words.verdict(texts["allow"], lang), True, lang)
       # What the bubble asks for is what counts.
@@ -670,6 +680,14 @@ class Conversation(unittest.TestCase):
     self.voice.on_command({"do": "speak", "text": "May I?", "lang": "en"})
     self.voice.mouth.say.assert_called_once_with("May I?", "en")
     self.assertIn(("speaking", {}), self.out)
+
+  def test_what_the_voice_does_not_speak_is_read_in_english(self):
+    self.voice.aloud, self.voice.asks = True, ["r"]
+    for lang, said in (("de", ("Darf ich?", "de")), ("pt-BR", ("Darf ich?", "pt")), ("th", ("May I?", "en")), ("zh-TW", ("May I?", "en")),
+                       ("fil", ("May I?", "en"))):
+      self.voice.mouth.say.reset_mock()
+      self.voice.on_command({"do": "speak", "text": "Darf ich?", "english": "May I?", "lang": lang})
+      self.voice.mouth.say.assert_called_once_with(*said)
 
   def test_talking_silences_the_reply(self):
     self.voice.mouth.busy = True

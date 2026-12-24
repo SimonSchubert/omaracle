@@ -50,11 +50,12 @@ says that replies can't be read aloud anymore, which happens when a system updat
 
 ## Languages
 
-Omaracle follows the language chosen under Setup › Region › Language: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch,
+Omaracle follows the language chosen under Setup › Region › Language, in all of Omarchy's languages. The voice speaks Arabic, Bulgarian, Croatian, Czech, Danish, Dutch,
 English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian,
 Lithuanian, Polish, Portuguese (Portugal and Brazil), Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish,
-Ukrainian and Vietnamese. These are the languages Supertonic 3 speaks; in others Omaracle's own text stays English. Answer
-its questions with yes or no in the language they are asked in. Corrections are welcome: the texts are in `i18n`, the yes and no in `words.py`.
+Ukrainian and Vietnamese, which are the languages of Supertonic 3. In the others Omaracle's text is translated, but its
+questions are read aloud in English, and only an English yes allows something. Answer its questions with yes or no in the
+language they are asked in, or with the buttons. Corrections are welcome: the texts are in `i18n`, the yes and no in `words.py`.
 
 ## Agents
 
