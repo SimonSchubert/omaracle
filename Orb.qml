@@ -24,7 +24,9 @@ Item {
 
   property var orb: ({ fill: 0, loud: 0, wobble: 0, swell: 0, glow: 0, drift: 0, ripple: 0, turn: 0, hollow: 0, scale: 0.7, pulses: [], listening: false, working: false })
   property var ramp: []
+  property var bands: []
   property var motion: ({ clock: 0, last: 0, size: 0.7, sizeSpeed: 0, loud: 0, loudSpeed: 0, kick: 0, kickSpeed: 0, press: 0, beat: -9, red: -1, green: 0, blue: 0 })
+  property var rampKey: null
 
   function beat() {
     if (!moves || motion.clock - motion.beat < 0.2) return
@@ -36,22 +38,33 @@ Item {
 
   function spring(name, to, stiffness, damping, dt) {
     var m = motion, speed = name + "Speed"
+    var step = dt / 4, damp = 2 * damping * Math.sqrt(stiffness)
     for (var i = 0; i < 4; i++) {
-      m[speed] += (stiffness * (to - m[name]) - 2 * damping * Math.sqrt(stiffness) * m[speed]) * dt / 4
-      m[name] += m[speed] * dt / 4
+      m[speed] += (stiffness * (to - m[name]) - damp * m[speed]) * step
+      m[name] += m[speed] * step
     }
   }
 
   function makeRamp(dt) {
     var m = motion, f = m.red < 0 || !moves ? 1 : 1 - Math.exp(-dt / 0.1)
-    if (m.red < 0) m.red = 0
-    m.red += (tint.r - m.red) * f
-    m.green += (tint.g - m.green) * f
-    m.blue += (tint.b - m.blue) * f
-    var c = Qt.rgba(m.red, m.green, m.blue, 1), back = Commons.Color.background, front = Commons.Color.foreground
+    if (m.red < 0) {
+      m.red = tint.r
+      m.green = tint.g
+      m.blue = tint.b
+    } else {
+      m.red += (tint.r - m.red) * f
+      m.green += (tint.g - m.green) * f
+      m.blue += (tint.b - m.blue) * f
+    }
+    var back = Commons.Color.background, front = Commons.Color.foreground, prev = rampKey
+    if (prev && Math.abs(prev.r - m.red) < 1e-4 && Math.abs(prev.g - m.green) < 1e-4 && Math.abs(prev.b - m.blue) < 1e-4
+        && Qt.colorEqual(prev.back, back) && Qt.colorEqual(prev.front, front)) return
+    rampKey = { r: m.red, g: m.green, b: m.blue, back: back, front: front }
+    var c = Qt.rgba(m.red, m.green, m.blue, 1)
     function turned(degrees) { return Qt.hsva(((c.hsvHue < 0 ? 0 : c.hsvHue) + degrees / 360 + 1) % 1, c.hsvSaturation, c.hsvValue, 1) }
     function mix(a, b, t) { return [255 * (a.r + (b.r - a.r) * t), 255 * (a.g + (b.g - a.g) * t), 255 * (a.b + (b.b - a.b) * t)] }
     ramp = [mix(turned(-32), back, 0.3), mix(c, c, 0), mix(turned(32), front, 0.35), mix(front, front, 0)]
+    bands = Art.bandColors(ramp)
   }
 
   function tick() {
@@ -71,7 +84,14 @@ Item {
       m.loud = hears ? level : 0
     }
     if (speaks && m.clock - m.beat > 0.65) beat()
-    o.pulses = o.pulses.map(function(p) { return p + dt * 1.6 * (1.15 - p) }).filter(function(p) { return p < 1 })
+    if (o.pulses.length > 0) {
+      var write = 0
+      for (var i = 0; i < o.pulses.length; i++) {
+        var p = o.pulses[i] + dt * 1.6 * (1.15 - o.pulses[i])
+        if (p < 1) o.pulses[write++] = p
+      }
+      o.pulses.length = write
+    }
     o.fill = ease(o.fill, active ? 1 : rest, 0.15)
     o.hollow = ease(o.hollow, hears ? 1 : 0, 0.13)
     o.wobble = ease(o.wobble, hears ? 0.03 : speaks ? 0.035 : active ? 0.02 : 0, 0.2)
@@ -88,7 +108,8 @@ Item {
     o.scale = Math.min(1, m.size * (1 + 0.045 * m.kick))
     makeRamp(dt)
     canvas.requestPaint()
-    if (!active && Math.abs(o.fill - rest) < 0.01 && Math.abs(m.size - size) < 0.002 && Math.abs(m.kick) < 0.01 && Math.abs(tint.r - m.red) < 0.01) timer.settled = true
+    if (!active && o.pulses.length === 0 && Math.abs(o.fill - rest) < 0.01 && Math.abs(m.size - size) < 0.002 && Math.abs(m.kick) < 0.01
+        && Math.abs(tint.r - m.red) < 0.01 && Math.abs(tint.g - m.green) < 0.01 && Math.abs(tint.b - m.blue) < 0.01) timer.settled = true
   }
 
   function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v }
@@ -100,6 +121,13 @@ Item {
   onColsChanged: wake()
   onVisibleChanged: { motion.last = 0; wake() }
 
+  Connections {
+    target: Commons.Color
+    function onBackgroundChanged() { root.rampKey = null; root.wake() }
+    function onForegroundChanged() { root.rampKey = null; root.wake() }
+    function onAccentChanged() { root.rampKey = null; root.wake() }
+  }
+
   Timer {
     id: timer
     property bool settled: false
@@ -110,6 +138,9 @@ Item {
     onTriggered: root.tick()
   }
 
+  readonly property color frameBack: Qt.alpha(Commons.Color.background, 0.85)
+  readonly property color frameShade: Qt.alpha(Commons.Color.accent, Commons.Color.accent.a * 0.5)
+
   Canvas {
     id: canvas
     width: root.cols * 2
@@ -119,16 +150,10 @@ Item {
     smooth: false
     antialiasing: false
     onPaint: {
+      if (root.ramp.length === 0) return
       var c = getContext("2d")
       c.clearRect(0, 0, width, height)
-      if (root.framed) Art.ring(root.cols, Art.frameRadius(root.cols, root.orb), Qt.alpha(Commons.Color.background, 0.85), Commons.Color.accent, function(x, y, color) {
-        c.fillStyle = color
-        c.fillRect(x * 2, y * 2, 2, 2)
-      })
-      Art.draw(root.cols, root.orb, root.ramp, function(x, y, color) {
-        c.fillStyle = Qt.rgba(color[0] / 255, color[1] / 255, color[2] / 255, 1)
-        c.fillRect(x, y, 1, 1)
-      })
+      Art.paint(c, root.cols, root.orb, root.ramp, root.bands, root.framed, root.frameBack, Commons.Color.accent, root.frameShade)
     }
   }
 }
