@@ -330,15 +330,25 @@ class Turns(Agent):
     """Everything below the agent's process."""
     children = {}
     try:
-      for line in safe.run(["ps", "-eo", "pid=,ppid=,stat="], 5).stdout.splitlines():
-        pid, parent, stat = line.split()[:3]
-        if not stat.startswith("Z"):
-          children.setdefault(int(parent), []).append(int(pid))
-    except (OSError, ValueError, RuntimeError):
+      for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+          continue
+        try:
+          with open(f"/proc/{entry.name}/stat", "rb") as file:
+            data = file.read()
+          end = data.rfind(b")")
+          if end < 0:
+            continue
+          state, parent = data[end + 2:].split(None, 2)[:2]
+          if state != b"Z":
+            children.setdefault(int(parent), []).append(int(entry.name))
+        except (OSError, ValueError):
+          continue
+    except OSError:
       return set()
     found, look = set(), [self.process.pid]
     while look:
-      new = children.get(look.pop(), [])
+      new = [pid for pid in children.get(look.pop(), ()) if pid not in found]
       found.update(new)
       look += new
     return found

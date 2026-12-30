@@ -263,10 +263,13 @@ OverlayWindow {
         }
       }
 
-      SettingsView {
+      Loader {
+        property bool used: false
         width: parent.width
         visible: root.setting
-        voice: root.voice
+        active: used
+        onVisibleChanged: if (visible) used = true
+        sourceComponent: SettingsView { voice: root.voice }
       }
 
       Flow {

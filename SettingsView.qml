@@ -65,6 +65,8 @@ Column {
     confirming = false
     voice.tell({ do: "set", key: "permissions", value: "never", confirmed: true })
   }
+  Component.onCompleted: if (visible) shortcuts(["show"])
+  Component.onDestruction: voice.recording = false
   onVisibleChanged: {
     confirming = false
     voice.recording = false

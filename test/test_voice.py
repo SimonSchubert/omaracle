@@ -1014,6 +1014,43 @@ class Conversation(unittest.TestCase):
       self.assertEqual(self.out, [("error", {"what": what, "detail": name})])
       self.assertEqual(self.voice.state, "idle")
 
+  def test_unchanged_levels_and_repeated_speaking_are_not_reemitted(self):
+    self.voice.become("listening")
+    self.out.clear()
+    for level in (0.0, 0.0001, 0.25, 0.2504, 0.0):
+      self.voice.on_level(self.voice.take, level)
+    self.assertEqual(self.out, [("level", {"level": 0.25}), ("level", {"level": 0.0})])
+    self.out.clear()
+    self.voice.aloud = True
+    self.voice.mouth.busy = True
+    self.voice.mouth.installed.return_value = True
+    self.reply({"event": "text", "text": "One."}, {"event": "text", "text": "Two."})
+    self.assertEqual([e for e, _ in self.out if e == "speaking"], ["speaking"])
+    self.voice.hush()
+    self.assertIn(("quiet", {}), self.out)
+
+  def test_programs_finds_live_descendants_and_skips_zombies(self):
+    script = (
+      "import os, subprocess, sys, time; "
+      "live = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+      "dead = subprocess.Popen([sys.executable, '-c', 'pass']); "
+      "time.sleep(0.2); "
+      "print(live.pid, dead.pid, flush=True); "
+      "time.sleep(30)"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+      live_pid, dead_pid = map(int, proc.stdout.readline().split())
+      it = agents.Turns.__new__(agents.Turns)
+      it.process = proc
+      found = it._programs()
+      self.assertIn(live_pid, found)
+      self.assertNotIn(dead_pid, found)
+    finally:
+      os.killpg(proc.pid, signal.SIGKILL)
+      proc.stdout.close()
+      proc.wait()
+
 
 class Safe(unittest.TestCase):
   def setUp(self):
@@ -1322,8 +1359,49 @@ class Speech(unittest.TestCase):
       self.assertAlmostEqual((loud[-1] - loud[0]) / rate, length, delta=0.05)
       if speed <= 1.25:
         self.assertGreater(len(samples) - loud[-1], rate * 0.29)
-    with mock.patch.object(speaker.subprocess, "run", side_effect=FileNotFoundError), mock.patch("sys.stderr"):
+    mouth.close()
+    with mock.patch.object(speaker.subprocess, "Popen", side_effect=FileNotFoundError), mock.patch("sys.stderr"):
       self.assertGreater(len(mouth.make("Done.", "en", 0, 1.5)[0]), rate)
+
+  def test_speaker_reuses_speeder_recovers_and_drains_on_stop(self):
+    rate = 44100
+    raw = [0.0] * (rate // 2) + [0.3 * (-1) ** (i // 50) for i in range(rate)] + [0.0] * (rate // 2)
+    mouth = speaker.Speaker("model")
+    mouth.generation_config, mouth.tts = mock.Mock, mock.Mock()
+    mouth.tts.generate.return_value = mock.Mock(samples=raw, sample_rate=rate)
+    if shutil.which("ffmpeg"):
+      s1, _ = mouth.make("One.", "en", 0, 1.25)
+      first_speeder = mouth.speeder
+      s2, _ = mouth.make("Two.", "en", 0, 1.25)
+      self.assertIs(mouth.speeder, first_speeder)
+      self.assertAlmostEqual(len(s1), len(s2), delta=rate * 0.05)
+      # Dying ffmpeg process is cleanly replaced on the next chunk, even if it dies mid-write.
+      first_speeder.proc.kill()
+      first_speeder.proc.wait()
+      s3, _ = mouth.make("Three.", "en", 0, 1.25)
+      self.assertIsNot(mouth.speeder, first_speeder)
+      self.assertGreater(len(s3), rate * 0.5)
+      # Broken pipe on a seemingly-alive cached speeder retries once with a fresh ffmpeg.
+      with mock.patch.object(mouth.speeder, "process", side_effect=BrokenPipeError):
+        s4, _ = mouth.make("Four.", "en", 0, 1.25)
+      self.assertGreater(len(s4), rate * 0.5)
+      # Switching back to normal speed closes the persistent ffmpeg process.
+      mouth.make("Normal.", "en", 0, 1.0)
+      self.assertIsNone(mouth.speeder)
+    # stop() drains stale queued texts and rendered pieces.
+    mouth.texts.put(("stale", "en", 0, 1.0, 0))
+    mouth.pieces.put((speaker.array.array("f", [0.0]), rate, 0))
+    mouth.stop()
+    self.assertTrue(mouth.texts.empty())
+    self.assertTrue(mouth.pieces.empty())
+
+  def test_trim_matches_silence_boundaries(self):
+    rate = 1000
+    self.assertEqual(len(speaker.trim(speaker.array.array("f", [0.0] * 100), rate, True)), 0)
+    self.assertEqual(len(speaker.trim(speaker.array.array("f"), rate, True)), 0)
+    buf = speaker.array.array("f", [0.0] * 200 + [0.5] * 100 + [0.0] * 500)
+    trimmed = speaker.trim(buf, rate, True)
+    self.assertEqual(len(trimmed), (296 + 300) - (200 - 40))
 
 
 if __name__ == "__main__":

@@ -426,6 +426,8 @@ class Voice:
     self.mouth = Mouth(self.events, self.settings)
     self.speechless = False
     self.told_speechless = False
+    self.speaking = False
+    self.last_level = 0.0
     self.aloud = False
     self.lang = base(os.environ.get("LANG") or "en")
     # The language the bubble asks in, and the only one a yes counts in.
@@ -447,6 +449,8 @@ class Voice:
   def become(self, state):
     if state != self.state:
       self.state = state
+      if state == "listening":
+        self.last_level = 0.0
       self.emit("state", state=state)
 
   def run(self):
@@ -514,10 +518,15 @@ class Voice:
       return str(command.get(key) or ""), lang
     return str(command.get("english") or ""), "en"
 
+  def emit_speaking(self):
+    if not self.speaking:
+      self.speaking = True
+      self.emit("speaking")
+
   def say(self, text, lang):
     self.mouth.say(text, lang)
     if self.mouth.busy:
-      self.emit("speaking")
+      self.emit_speaking()
 
   def change(self, key, value, sample, lang):
     if key == "aloud":
@@ -539,6 +548,7 @@ class Voice:
   def hush(self):
     was = self.mouth.busy
     self.mouth.hush()
+    self.speaking = False
     if was:
       self.emit("quiet")
 
@@ -555,6 +565,7 @@ class Voice:
         self.mouth.process = None
       if self.mouth.busy:
         self.mouth.busy = False
+        self.speaking = False
         self.emit("quiet")
 
   def _commands(self):
@@ -680,8 +691,6 @@ class Voice:
       self.settle()
       return
     self.speechless = False
-    if not self.settings["muted"]:
-      self.mouth.start()
     command = ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "--raw"]
     if self.dictation == "superwhisper":
       try:
@@ -701,6 +710,8 @@ class Voice:
       return
     threading.Thread(target=self._record, args=(self.recorder, self.take), daemon=True).start()
     self.become("listening")
+    if not self.settings["muted"]:
+      self.mouth.start()
 
   def _record(self, recorder, take):
     ear, sound, started = Ear(), bytearray(), time.monotonic()
@@ -725,11 +736,14 @@ class Voice:
     if not sound and time.monotonic() - started < 2:
       self.events.put(("recorded", take, None, False))
     else:
-      self.events.put(("recorded", take, bytes(sound), ear.heard))
+      self.events.put(("recorded", take, sound, ear.heard))
 
   def on_level(self, take, level):
     if take == self.take and self.state == "listening":
-      self.emit("level", level=round(level, 3))
+      rounded = round(level, 3)
+      if rounded != self.last_level:
+        self.last_level = rounded
+        self.emit("level", level=rounded)
 
   def end_recorder(self, recorder):
     """Ends it in the background, killed if SIGTERM doesn't do it within 2 s, and keeps it until it is reaped."""
@@ -816,7 +830,7 @@ class Voice:
   def said(self, text, about):
     """What the user said; about is the question that was open when they began to talk, the only one it can answer."""
     answer = words.verdict(text, self.asks_in)
-    unclear = answer is None and words.unclear(text)
+    unclear = bool(self.asks) and answer is None and words.unclear(text)
     asked = self.asks and about == self.asks[0]
     if self.asks and not asked and (answer or unclear):
       # The question came after they began to talk, so this is no yes to it.
@@ -954,7 +968,7 @@ class Voice:
         elif out["event"] in ("paragraph", "step", "done"):
           self.mouth.flush(self.lang)
         if self.mouth.busy:
-          self.emit("speaking")
+          self.emit_speaking()
       if out["event"] == "text":
         out["aloud"] = self.speaks()
       event = out.pop("event")

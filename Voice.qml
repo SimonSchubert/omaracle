@@ -19,6 +19,7 @@ Item {
   property real level: 0
   property string you: ""
   property string reply: ""
+  property string pendingReply: ""
   property string step: ""
   property string notice: ""
   property var asks: []
@@ -121,6 +122,19 @@ Item {
   // Read aloud in the languages the voice doesn't speak.
   function english(key) { return String(strings.englishStrings[key] || "") }
 
+  function clearReply() {
+    replyFlush.stop()
+    pendingReply = ""
+    reply = ""
+  }
+
+  function flushReply() {
+    replyFlush.stop()
+    if (pendingReply === "") return
+    reply += pendingReply
+    pendingReply = ""
+  }
+
   function take(line) {
     var e
     try { e = JSON.parse(line) } catch (error) { return }
@@ -134,23 +148,37 @@ Item {
     case "you":
       reading = false
       you = String(e.text)
-      reply = ""
+      clearReply()
       step = ""
       notice = ""
       break
-    case "paragraph": if (reply !== "") reply += "\n\n"; break
+    case "paragraph":
+      if ((reply !== "" || pendingReply !== "") && reply.length + pendingReply.length < 100000) {
+        pendingReply += "\n\n"
+        replyFlush.start()
+      }
+      break
     case "text":
-      if (reply.length < 100000) reply += String(e.text)
+      var chunk = String(e.text)
+      if (reply.length + pendingReply.length < 100000) {
+        if (reply === "" && pendingReply === "") reply = chunk
+        else {
+          pendingReply += chunk
+          replyFlush.start()
+        }
+      }
       if (settings.text !== "unspoken" || e.aloud !== true) reading = true
       streaming = true
       quiet.restart()
       if (!speaking) word()
       break
     case "step":
+      flushReply()
       step = stepText(String(e.verb), String(e.what))
       streaming = false
       break
     case "ask":
+      flushReply()
       asks = asks.concat([e])
       tell({ do: "speak", text: strings.t("ask").arg(stepText(String(e.verb), String(e.what))),
              english: english("ask").arg(english(stepKey(String(e.verb))).arg(String(e.what))), lang: Commons.I18n.language })
@@ -158,6 +186,7 @@ Item {
       break
     case "unask": asks = asks.filter(function(a) { return a.id !== e.id }); break
     case "done":
+      flushReply()
       asks = []
       step = ""
       if (e.error) notice = strings.t("error.agent").arg(String(e.error))
@@ -177,9 +206,10 @@ Item {
       asks = []
       step = ""
       if (e.idle === true) opened = false
-      else { you = ""; reply = "" }
+      else { you = ""; clearReply() }
       break
     case "error":
+      flushReply()
       notice = strings.t("error." + String(e.what)).arg(String(e.detail))
       open()
       break
@@ -198,6 +228,8 @@ Item {
   Timer { id: heldLong; interval: 250; onTriggered: root.open() }
 
   Timer { id: quiet; interval: 900; onTriggered: root.streaming = false }
+
+  Timer { id: replyFlush; interval: 33; onTriggered: root.flushReply() }
 
   Timer {
     interval: Math.min(60000, 6000 + 70 * (root.reply.length + root.notice.length))
@@ -222,6 +254,7 @@ Item {
     }
     onExited: function(code) {
       ready = false
+      root.flushReply()
       root.speaking = false
       root.asks = []
       root.phase = "idle"

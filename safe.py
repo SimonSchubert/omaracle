@@ -90,9 +90,13 @@ def run(command, seconds, most=MOST, stop=None):
     while process.poll() is None:
       if stop and stop.is_set():
         raise Stopped(f"{command[0]} was stopped")
-      if time.monotonic() >= end:
+      rem = end - time.monotonic()
+      if rem <= 0:
         raise RuntimeError(f"{command[0]} took too long")
-      time.sleep(0.02)
+      try:
+        process.wait(min(0.02, rem) if stop else rem)
+      except subprocess.TimeoutExpired:
+        pass
   except BaseException:
     # Not waited for yet, so the number can't belong to another process.
     if process.returncode is None:
